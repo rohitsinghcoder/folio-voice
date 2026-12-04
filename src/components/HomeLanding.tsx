@@ -70,8 +70,8 @@ export function HomeLanding({
       {/* Signed-out Top Navigation Bar */}
       {isSignedOut && (
         <header className="sticky top-0 z-20 border-b border-[var(--border)] bg-[var(--bg)]/90 backdrop-blur-md pt-[env(safe-area-inset-top)]">
-          <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
-            <div className="flex items-center gap-2.5">
+          <div className="mx-auto flex h-14 sm:h-15 max-w-5xl items-center justify-between px-4 sm:px-6">
+            <div className="flex items-center gap-2">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] shadow-xs">
                 <AudioLines className="h-4.5 w-4.5" />
               </div>
@@ -79,8 +79,8 @@ export function HomeLanding({
                 <div className="text-sm font-semibold tracking-tight text-[var(--ink)]">
                   Folio Voice
                 </div>
-                <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--ink-subtle)]">
-                  Visual Audio Reader
+                <div className="hidden sm:block text-[10px] font-mono uppercase tracking-wider text-[var(--ink-subtle)]">
+                  Visual Reader
                 </div>
               </div>
             </div>
@@ -165,7 +165,7 @@ export function HomeLanding({
                     enterKeyHint="go"
                     value={urlInput}
                     onChange={(e) => onUrlInputChange(e.target.value)}
-                    placeholder="Paste an article link…"
+                    placeholder="Paste an article URL (Anthropic, OpenAI, Substack…)"
                     className="w-full min-w-0 bg-transparent px-2 py-1 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:outline-none"
                     disabled={isExtracting}
                   />
@@ -175,7 +175,7 @@ export function HomeLanding({
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-ink)] transition hover:bg-[var(--accent-hover)] disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
-                    <span>{isExtracting ? "Importing…" : "Read"}</span>
+                    <span>{isExtracting ? "Importing…" : "Read URL"}</span>
                   </button>
                 </form>
               )}
@@ -194,7 +194,11 @@ export function HomeLanding({
                 Synced across desktop &amp; phone
               </span>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div
+              className={`grid gap-3 ${
+                library.length > 1 ? "sm:grid-cols-2" : "grid-cols-1"
+              }`}
+            >
               {library.slice(0, 4).map((item) => (
                 <button
                   key={item.id}
@@ -396,7 +400,7 @@ export function HomeLanding({
             )}
 
             {previewTab === "visuals" && (
-              <div className="mx-auto max-w-2xl space-y-3 text-left">
+              <div className="w-full space-y-3 text-left">
                 <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-4">
                   <div className="mb-2 flex items-center justify-between text-[11px]">
                     <span className="font-mono text-[var(--accent)] font-semibold">
@@ -463,7 +467,7 @@ export function HomeLanding({
             )}
 
             {previewTab === "audio" && (
-              <div className="mx-auto max-w-xl rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-5 text-left space-y-3">
+              <div className="w-full rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-5 text-left space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent)]">
                     <Headphones className="h-3 w-3" />

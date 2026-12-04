@@ -82,12 +82,18 @@ export function TopBar({
 
   return (
     <header className="sticky top-0 z-30 shrink-0 border-b border-[var(--border)] bg-[var(--bg)]/92 backdrop-blur-md pt-[env(safe-area-inset-top)]">
-      <div className="mx-auto flex h-14 sm:h-15 max-w-[1680px] items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4">
+      <div
+        className={`mx-auto h-14 sm:h-15 items-center gap-2 sm:gap-3 ${
+          hasArticle
+            ? "flex justify-between lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] max-w-[1680px] px-3 sm:px-6"
+            : "flex justify-between max-w-5xl px-4 sm:px-6"
+        }`}
+      >
         {/* Brand (click anytime to return to Home) */}
         <button
           type="button"
           onClick={onGoHome}
-          className="group flex items-center gap-2 shrink-0 rounded-xl px-1 py-0.5 -ml-1 text-left transition hover:bg-[var(--surface-muted)]/60 cursor-pointer"
+          className="group flex items-center gap-2 shrink-0 justify-self-start rounded-xl px-1 py-0.5 -ml-1 text-left transition hover:bg-[var(--surface-muted)]/60 cursor-pointer"
           title="Go to Folio Voice Home"
           aria-label="Go to Folio Voice Home"
         >
@@ -104,121 +110,125 @@ export function TopBar({
           </div>
         </button>
 
-        {/* MOBILE: Clean "+ New Link" Trigger Button (replaces confusing truncated URL + Load) */}
-        <div className="flex sm:hidden flex-1 justify-center">
-          <button
-            type="button"
-            onClick={() => {
-              setMobileAddOpen((open) => !open);
-              setTimeout(() => mobileInputRef.current?.focus(), 60);
-            }}
-            disabled={isExtracting}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition cursor-pointer ${
-              mobileAddOpen
-                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]"
-                : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] shadow-2xs"
-            }`}
-          >
-            {isExtracting ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
-                <span>Importing…</span>
-              </>
-            ) : mobileAddOpen ? (
-              <>
-                <X className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span>Close</span>
-              </>
-            ) : (
-              <>
-                <Plus className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span>New Link</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        {/* DESKTOP: Clean New-Article URL Input Bar */}
-        <form
-          onSubmit={handleSubmit}
-          className={`hidden sm:flex flex-1 min-w-0 max-w-xl items-center gap-1.5 rounded-full border bg-[var(--surface)] px-2.5 py-1 transition-all ${
-            focused
-              ? "border-[var(--accent)] ring-3 ring-[var(--accent-ring)]"
-              : "border-[var(--border)] hover:border-[var(--border-strong)]"
-          }`}
-        >
-          <BookOpen className="ml-1 h-4 w-4 shrink-0 text-[var(--ink-subtle)]" />
-          <input
-            type="url"
-            inputMode="url"
-            enterKeyHint="go"
-            value={urlInput}
-            onChange={(e) => onUrlInputChange(e.target.value)}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            placeholder="Paste a new article URL (Anthropic, OpenAI, Substack…)"
-            className="w-full min-w-0 bg-transparent px-1.5 py-0.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:outline-none"
-            disabled={isExtracting}
-          />
-          <button
-            type="submit"
-            disabled={isExtracting || !urlInput.trim()}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent-ink)] transition hover:bg-[var(--accent-hover)] disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
-          >
-            {isExtracting ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>Importing…</span>
-              </>
-            ) : (
-              <>
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Read URL</span>
-              </>
-            )}
-          </button>
-        </form>
-
-        {/* Desktop View Mode Switcher */}
+        {/* MOBILE (Reader only): Clean "+ New Link" Trigger Button (Home already has its own centered hero input) */}
         {hasArticle && (
-          <div
-            className="hidden md:flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] dark:bg-[#1f1f1d] p-0.5"
-            role="tablist"
-            aria-label="Reading view mode"
-          >
-            {(
-              [
-                { id: "split", label: "Split", icon: Columns2, keyHint: "1" },
-                { id: "visuals", label: "Visuals", icon: ImageIcon, keyHint: "2" },
-                { id: "audio", label: "Audio", icon: Headphones, keyHint: "3" },
-              ] as const
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const active = viewMode === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => onViewModeChange(tab.id)}
-                  title={`${tab.label} view (Key ${tab.keyHint})`}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
-                    active
-                      ? "bg-[var(--surface)] dark:bg-[#3a3a37] dark:ring-1 dark:ring-white/[0.08] text-[var(--ink)] shadow-xs"
-                      : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
+          <div className="flex sm:hidden flex-1 justify-center">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileAddOpen((open) => !open);
+                setTimeout(() => mobileInputRef.current?.focus(), 60);
+              }}
+              disabled={isExtracting}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition cursor-pointer ${
+                mobileAddOpen
+                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]"
+                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] shadow-2xs"
+              }`}
+            >
+              {isExtracting ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+                  <span>Importing…</span>
+                </>
+              ) : mobileAddOpen ? (
+                <>
+                  <X className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>Close</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>New Link</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
+
+        {/* DESKTOP (Reader only): Symmetrically centered URL input + View Mode Switcher */}
+        {hasArticle && (
+          <div className="hidden sm:flex flex-1 lg:flex-initial min-w-0 items-center justify-center justify-self-center gap-2.5">
+            <form
+              onSubmit={handleSubmit}
+              className={`flex flex-1 lg:flex-initial lg:w-[320px] xl:w-[440px] min-w-0 max-w-md items-center gap-1.5 rounded-full border bg-[var(--surface)] px-2.5 py-1 transition-all ${
+                focused
+                  ? "border-[var(--accent)] ring-3 ring-[var(--accent-ring)]"
+                  : "border-[var(--border)] hover:border-[var(--border-strong)]"
+              }`}
+            >
+              <BookOpen className="ml-1 h-4 w-4 shrink-0 text-[var(--ink-subtle)]" />
+              <input
+                type="url"
+                inputMode="url"
+                enterKeyHint="go"
+                value={urlInput}
+                onChange={(e) => onUrlInputChange(e.target.value)}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                placeholder="Paste a new article URL (Anthropic, OpenAI, Substack…)"
+                className="w-full min-w-0 bg-transparent px-1.5 py-0.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:outline-none"
+                disabled={isExtracting}
+              />
+              <button
+                type="submit"
+                disabled={isExtracting || !urlInput.trim()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent-ink)] transition hover:bg-[var(--accent-hover)] disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+              >
+                {isExtracting ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Importing…</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Read URL</span>
+                  </>
+                )}
+              </button>
+            </form>
+
+            {/* Desktop View Mode Switcher */}
+            <div
+              className="hidden md:flex shrink-0 items-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] dark:bg-[#1f1f1d] p-0.5"
+              role="tablist"
+              aria-label="Reading view mode"
+            >
+              {(
+                [
+                  { id: "split", label: "Split", icon: Columns2, keyHint: "1" },
+                  { id: "visuals", label: "Visuals", icon: ImageIcon, keyHint: "2" },
+                  { id: "audio", label: "Audio", icon: Headphones, keyHint: "3" },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const active = viewMode === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => onViewModeChange(tab.id)}
+                    title={`${tab.label} view (Key ${tab.keyHint})`}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                      active
+                        ? "bg-[var(--surface)] dark:bg-[#3a3a37] dark:ring-1 dark:ring-white/[0.08] text-[var(--ink)] shadow-xs"
+                        : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
         {/* Right Utility Controls */}
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <div className="flex items-center justify-end justify-self-end gap-1 sm:gap-1.5 shrink-0">
           <button
             type="button"
             onClick={onOpenLibrary}
@@ -285,7 +295,7 @@ export function TopBar({
       </div>
 
       {/* MOBILE Expandable "Import New Link" Tray */}
-      {mobileAddOpen && (
+      {hasArticle && mobileAddOpen && (
         <div className="sm:hidden border-t border-[var(--border)] bg-[var(--surface)] px-3 py-3 shadow-md">
           <p className="mb-2 text-[11px] text-[var(--ink-muted)]">
             Paste any blog or article link from X, Reddit, Anthropic, or OpenAI:
