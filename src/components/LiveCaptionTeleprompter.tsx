@@ -44,7 +44,7 @@ export function LiveCaptionTeleprompter({
   // Smoothly keep the spoken line centered inside the fixed teleprompter window
   useEffect(() => {
     const container = scrollContainerRef.current;
-    if (!container || !block) return;
+    if (!container || !block || container.clientHeight === 0) return;
 
     const blockChanged = lastBlockIdRef.current !== block.id;
     if (blockChanged) {

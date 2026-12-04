@@ -92,15 +92,86 @@ export function VisualStage({
     }
   };
 
+  const renderStatusPill = () =>
+    isManualOverride ? (
+      <button
+        type="button"
+        onClick={onResumeSync}
+        className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-ink)] transition hover:bg-[var(--accent-hover)] cursor-pointer"
+        title={
+          syncedIdx >= 0
+            ? `Return to Figure ${syncedIdx + 1} (following narrator)`
+            : "Resume live visual sync"
+        }
+      >
+        <RotateCcw className="h-3 w-3" />
+        <span>
+          Back to live sync
+          {syncedIdx >= 0 ? ` (Fig ${syncedIdx + 1})` : ""}
+        </span>
+      </button>
+    ) : (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-muted)]">
+        <Radio
+          className={`h-3 w-3 ${
+            isPlaying ? "text-[var(--accent)] animate-pulse" : "text-[var(--ink-subtle)]"
+          }`}
+        />
+        <span>Synced to narrator</span>
+      </span>
+    );
+
+  const renderActionButtons = (compactContext = false) => (
+    <div className="flex items-center gap-1 shrink-0">
+      {onJumpToVisualContext && (
+        <button
+          type="button"
+          onClick={() => onJumpToVisualContext(visual)}
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--ink-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--ink)] cursor-pointer"
+          title="Jump narrator to where this figure is discussed"
+        >
+          <Link2 className="h-3.5 w-3.5" />
+          <span className={compactContext ? "hidden xl:inline" : "hidden sm:inline"}>
+            Play context
+          </span>
+        </button>
+      )}
+
+      <a
+        href={visual.imageUrl}
+        download={visual.filename}
+        className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+        title="Download crisp PNG"
+      >
+        <Download className="h-3.5 w-3.5" />
+      </a>
+
+      <button
+        type="button"
+        onClick={() => onZoomVisual(activeIdx)}
+        className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--ink)] cursor-pointer"
+        title="Inspect full-screen"
+      >
+        <Maximize2 className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+
+  const totalCaptionWords = activeBlock
+    ? activeBlock.text.trim().split(/\s+/).filter(Boolean).length
+    : 0;
+  const captionProgressPct =
+    activeWordIndexInBlock !== null &&
+    activeWordIndexInBlock !== undefined &&
+    totalCaptionWords > 1
+      ? Math.min(
+          100,
+          Math.round(((activeWordIndexInBlock + 1) / totalCaptionWords) * 100)
+        )
+      : 0;
+
   const renderLiveCaptionRibbon = () => {
     if (!expanded || !activeBlock) return null;
-    const totalWords = activeBlock.text.trim().split(/\s+/).filter(Boolean).length;
-    const progressPct =
-      activeWordIndexInBlock !== null &&
-      activeWordIndexInBlock !== undefined &&
-      totalWords > 1
-        ? Math.min(100, Math.round(((activeWordIndexInBlock + 1) / totalWords) * 100))
-        : 0;
 
     return (
       <div className="mx-auto w-full max-w-4xl shrink-0 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 sm:px-5 sm:py-3.5 shadow-xs">
@@ -115,12 +186,12 @@ export function VisualStage({
             />
             <span>{isPlaying ? "Speaking now" : "Current passage"}</span>
           </div>
-          {totalWords > 0 && (
+          {totalCaptionWords > 0 && (
             <div className="flex items-center gap-2">
               <div className="h-1 w-14 overflow-hidden rounded-full bg-[var(--surface-muted)]">
                 <div
                   className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-150"
-                  style={{ width: `${progressPct}%` }}
+                  style={{ width: `${captionProgressPct}%` }}
                 />
               </div>
             </div>
@@ -139,76 +210,21 @@ export function VisualStage({
     );
   };
 
-  return (
-    <div className="flex h-full flex-col overflow-hidden bg-[var(--surface-muted)]/45 dark:bg-[#1f1f1d]">
+  // Standard stacked stage: used unchanged for Split mode (all sizes) AND Mobile/Tablet Visuals Focus (< lg)
+  const renderStackedStage = (extraRootClass = "") => (
+    <div
+      className={`flex h-full flex-col overflow-hidden bg-[var(--surface-muted)]/45 dark:bg-[#1f1f1d] ${extraRootClass}`}
+    >
       {/* Top Status & Controls Bar */}
       <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)]/80 px-4 py-2.5 backdrop-blur-xs">
         <div className="flex items-center gap-2 min-w-0">
-          {isManualOverride ? (
-            <button
-              type="button"
-              onClick={onResumeSync}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-ink)] transition hover:bg-[var(--accent-hover)] cursor-pointer"
-              title={
-                syncedIdx >= 0
-                  ? `Return to Figure ${syncedIdx + 1} (following narrator)`
-                  : "Resume live visual sync"
-              }
-            >
-              <RotateCcw className="h-3 w-3" />
-              <span>
-                Back to live sync
-                {syncedIdx >= 0 ? ` (Fig ${syncedIdx + 1})` : ""}
-              </span>
-            </button>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-muted)]">
-              <Radio
-                className={`h-3 w-3 ${
-                  isPlaying ? "text-[var(--accent)] animate-pulse" : "text-[var(--ink-subtle)]"
-                }`}
-              />
-              <span>Synced to narrator</span>
-            </span>
-          )}
-
+          {renderStatusPill()}
           <span className="font-mono text-xs text-[var(--ink-subtle)]">
             FIG {String(activeIdx + 1).padStart(2, "0")} /{" "}
             {String(visuals.length).padStart(2, "0")}
           </span>
         </div>
-
-        <div className="flex items-center gap-1">
-          {onJumpToVisualContext && (
-            <button
-              type="button"
-              onClick={() => onJumpToVisualContext(visual)}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--ink-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--ink)] cursor-pointer"
-              title="Jump narrator to where this figure is discussed"
-            >
-              <Link2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Play context</span>
-            </button>
-          )}
-
-          <a
-            href={visual.imageUrl}
-            download={visual.filename}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-            title="Download crisp PNG"
-          >
-            <Download className="h-3.5 w-3.5" />
-          </a>
-
-          <button
-            type="button"
-            onClick={() => onZoomVisual(activeIdx)}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--ink)] cursor-pointer"
-            title="Inspect full-screen"
-          >
-            <Maximize2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        {renderActionButtons()}
       </div>
 
       {/* Main Visual Display Stage */}
@@ -328,5 +344,194 @@ export function VisualStage({
         </div>
       )}
     </div>
+  );
+
+  if (!expanded) {
+    return renderStackedStage();
+  }
+
+  return (
+    <>
+      {/* Mobile & Tablet (< lg): keep the exact existing Visuals Focus layout untouched */}
+      {renderStackedStage("lg:hidden")}
+
+      {/* Desktop (lg+): Full-height Cinema Chart Canvas + Dedicated Right Studio Rail */}
+      <div className="hidden lg:flex h-full w-full overflow-hidden bg-[var(--surface-muted)]/45 dark:bg-[#1f1f1d]">
+        {/* Left: Full-Height Framed Retina Chart Stage */}
+        <div className="group relative flex flex-1 min-w-0 h-full items-center justify-center overflow-hidden p-5 xl:p-7">
+          {visuals.length > 1 && (
+            <>
+              <button
+                type="button"
+                disabled={activeIdx === 0}
+                onClick={() => onSelectVisual(visuals[activeIdx - 1].id)}
+                className="absolute left-4 top-1/2 z-10 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md backdrop-blur-xs opacity-75 transition hover:opacity-100 hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-0 disabled:pointer-events-none cursor-pointer"
+                aria-label="Previous figure"
+                title="Previous figure"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                disabled={activeIdx === visuals.length - 1}
+                onClick={() => onSelectVisual(visuals[activeIdx + 1].id)}
+                className="absolute right-4 top-1/2 z-10 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface)]/92 text-[var(--ink)] shadow-md backdrop-blur-xs opacity-75 transition hover:opacity-100 hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-0 disabled:pointer-events-none cursor-pointer"
+                aria-label="Next figure"
+                title="Next figure"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            </>
+          )}
+
+          {/* Gallery-framed warm paper mat directly on the img so it hugs wide & square charts with zero dead white bars */}
+          <img
+            key={visual.id}
+            src={visual.imageUrl}
+            alt={visual.alt || visual.title || `Figure ${activeIdx + 1}`}
+            onClick={() => onZoomVisual(activeIdx)}
+            className="block max-h-full max-w-full w-auto h-auto object-contain rounded-2xl border border-[var(--border)] bg-[#faf8f4] dark:brightness-[0.91] p-3.5 xl:p-5 shadow-md transition-opacity duration-300 cursor-zoom-in"
+          />
+
+          <button
+            type="button"
+            onClick={() => onZoomVisual(activeIdx)}
+            className="absolute bottom-4 right-5 inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)]/85 px-2.5 py-1 text-[11px] font-medium text-[var(--ink-muted)] opacity-0 shadow-xs backdrop-blur-xs transition group-hover:opacity-100 hover:text-[var(--ink)] cursor-pointer"
+          >
+            <Maximize2 className="h-3 w-3" />
+            <span>Inspect full-screen</span>
+          </button>
+        </div>
+
+        {/* Right: Dedicated Studio Inspector Rail (Sync + Caption + Teleprompter + Figures) */}
+        <aside className="flex h-full w-[360px] xl:w-[410px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--surface)]/85 backdrop-blur-xs">
+          {/* Rail Header: Sync Status & Quick Actions */}
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
+            <div className="flex items-center gap-2 min-w-0">
+              {renderStatusPill()}
+              <span className="shrink-0 font-mono text-[11px] text-[var(--ink-subtle)]">
+                {String(activeIdx + 1).padStart(2, "0")}/
+                {String(visuals.length).padStart(2, "0")}
+              </span>
+            </div>
+            {renderActionButtons(true)}
+          </div>
+
+          {/* Figure Metadata & Full Readable Caption */}
+          <div className="shrink-0 border-b border-[var(--border)] px-4 py-3.5">
+            <div className="flex items-center gap-2">
+              <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--accent)]">
+                {visual.kind}
+              </span>
+              <span className="font-mono text-[11px] text-[var(--ink-subtle)]">
+                FIG {String(activeIdx + 1).padStart(2, "0")}
+              </span>
+            </div>
+            <h3 className="mt-1.5 font-serif text-base font-semibold leading-snug text-[var(--ink)]">
+              {visual.title || `Figure ${activeIdx + 1}`}
+            </h3>
+            {visual.caption && visual.caption !== visual.title && (
+              <p className="reader-scroll mt-2 max-h-24 overflow-y-auto pr-1 text-xs leading-relaxed text-[var(--ink-muted)]">
+                {visual.caption}
+              </p>
+            )}
+          </div>
+
+          {/* Live Narration Teleprompter */}
+          {activeBlock && (
+            <div className="shrink-0 border-b border-[var(--border)] bg-[var(--bg)]/60 px-4 py-3.5">
+              <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-mono uppercase tracking-wider text-[var(--ink-subtle)]">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      isPlaying
+                        ? "bg-[var(--accent)] animate-pulse"
+                        : "bg-[var(--border-strong)]"
+                    }`}
+                  />
+                  <span>{isPlaying ? "Speaking now" : "Current passage"}</span>
+                </div>
+                {totalCaptionWords > 0 && (
+                  <div className="h-1 w-14 overflow-hidden rounded-full bg-[var(--surface-muted)]">
+                    <div
+                      className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-150"
+                      style={{ width: `${captionProgressPct}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+              <LiveCaptionTeleprompter
+                block={activeBlock}
+                activeWordIndex={activeWordIndexInBlock ?? null}
+                upcomingWordIndex={upcomingWordIndexInBlock}
+                isPlaying={Boolean(isPlaying)}
+                heightClass="h-[6.5rem] xl:h-[7.5rem]"
+                textClassName="font-serif text-[15px] xl:text-[15.5px] leading-[1.6]"
+                onWordClick={onWordClick}
+              />
+            </div>
+          )}
+
+          {/* Vertical Figures List */}
+          {visuals.length > 1 && (
+            <div className="flex flex-1 min-h-0 flex-col px-4 py-3">
+              <div className="mb-2 flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-[var(--ink-subtle)]">
+                <span>Figures ({visuals.length})</span>
+                <span className="normal-case font-sans text-[11px]">
+                  Click to switch
+                </span>
+              </div>
+              <div className="reader-scroll flex-1 min-h-0 space-y-2 overflow-y-auto pr-1">
+                {visuals.map((v, idx) => {
+                  const selected = v.id === visual.id;
+                  const isSyncedTarget = v.id === syncedVisualId;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => onSelectVisual(v.id)}
+                      className={`group flex w-full items-center gap-3 rounded-xl border p-2 text-left transition-colors cursor-pointer ${
+                        selected
+                          ? "border-[var(--accent)] dark:border-[var(--accent)]/65 bg-[var(--accent-soft)]/45 ring-1 ring-[var(--accent)]/25"
+                          : "border-[var(--border)] bg-[var(--bg)]/80 hover:border-[var(--border-strong)] hover:bg-[var(--bg)]"
+                      }`}
+                    >
+                      <div className="relative h-12 w-16 overflow-hidden rounded-lg bg-[#faf8f4] border border-black/5 dark:border-white/10 dark:brightness-[0.92] shrink-0">
+                        <img
+                          src={v.imageUrl}
+                          alt={v.title || `Figure ${idx + 1}`}
+                          className="h-full w-full object-contain p-0.5"
+                        />
+                        {isSyncedTarget && (
+                          <span
+                            className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-white dark:ring-[#30302e]"
+                            title="Currently synced with narrator"
+                          />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[10px] font-semibold text-[var(--accent)]">
+                            FIG {String(idx + 1).padStart(2, "0")}
+                          </span>
+                          {isSyncedTarget && (
+                            <span className="text-[10px] text-[var(--ink-subtle)]">
+                              · Live
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 line-clamp-2 text-xs font-medium leading-snug text-[var(--ink)]">
+                          {v.title || `Figure ${idx + 1}`}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </aside>
+      </div>
+    </>
   );
 }
