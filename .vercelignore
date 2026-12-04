@@ -1,0 +1,6 @@
+cloudflare-extractor/
+data/
+.cache/
+.env
+.env.local
+.env.*.local

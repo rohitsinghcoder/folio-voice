@@ -1,0 +1,334 @@
+"use client";
+
+import React, { useRef, useState } from "react";
+import { Show, SignInButton, UserButton } from "@clerk/nextjs";
+import {
+  AudioLines,
+  BookOpen,
+  ClipboardPaste,
+  Columns2,
+  Headphones,
+  Image as ImageIcon,
+  Library,
+  Loader2,
+  Moon,
+  Plus,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  X,
+} from "lucide-react";
+import type { ReaderViewMode } from "@/types/article";
+
+interface TopBarProps {
+  urlInput: string;
+  onUrlInputChange: (val: string) => void;
+  onExtractUrl: (url: string, forceRefresh?: boolean) => void;
+  isExtracting: boolean;
+  viewMode: ReaderViewMode;
+  onViewModeChange: (mode: ReaderViewMode) => void;
+  hasArticle: boolean;
+  libraryCount: number;
+  onOpenLibrary: () => void;
+  onOpenSettings: () => void;
+  onGoHome: () => void;
+  darkMode: boolean;
+  onToggleDarkMode: () => void;
+  currentVoice: string;
+}
+
+export function TopBar({
+  urlInput,
+  onUrlInputChange,
+  onExtractUrl,
+  isExtracting,
+  viewMode,
+  onViewModeChange,
+  hasArticle,
+  libraryCount,
+  onOpenLibrary,
+  onOpenSettings,
+  onGoHome,
+  darkMode,
+  onToggleDarkMode,
+  currentVoice,
+}: TopBarProps) {
+  const [focused, setFocused] = useState(false);
+  const [mobileAddOpen, setMobileAddOpen] = useState(false);
+  const mobileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!urlInput.trim() || isExtracting) return;
+    onExtractUrl(urlInput.trim());
+    setMobileAddOpen(false);
+  };
+
+  const handlePasteFromClipboard = async () => {
+    if (isExtracting) return;
+    try {
+      const clip = (await navigator.clipboard.readText()).trim();
+      if (clip) {
+        onUrlInputChange(clip);
+        if (/^(https?:\/\/)?[a-z0-9-]+(\.[a-z0-9-]+)+/i.test(clip)) {
+          onExtractUrl(clip);
+          setMobileAddOpen(false);
+        }
+      }
+    } catch {
+      mobileInputRef.current?.focus();
+    }
+  };
+
+  return (
+    <header className="sticky top-0 z-30 shrink-0 border-b border-[var(--border)] bg-[var(--bg)]/92 backdrop-blur-md pt-[env(safe-area-inset-top)]">
+      <div className="mx-auto flex h-14 sm:h-15 max-w-[1680px] items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4">
+        {/* Brand (click anytime to return to Home) */}
+        <button
+          type="button"
+          onClick={onGoHome}
+          className="group flex items-center gap-2 shrink-0 rounded-xl px-1 py-0.5 -ml-1 text-left transition hover:bg-[var(--surface-muted)]/60 cursor-pointer"
+          title="Go to Folio Voice Home"
+          aria-label="Go to Folio Voice Home"
+        >
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] shadow-xs transition-transform group-hover:scale-[1.04]">
+            <AudioLines className="h-4.5 w-4.5" />
+          </div>
+          <div className="leading-tight">
+            <div className="text-sm font-semibold tracking-tight text-[var(--ink)] group-hover:text-[var(--accent)] transition-colors">
+              Folio Voice
+            </div>
+            <div className="hidden sm:block text-[10px] font-mono uppercase tracking-wider text-[var(--ink-subtle)]">
+              Visual Reader
+            </div>
+          </div>
+        </button>
+
+        {/* MOBILE: Clean "+ New Link" Trigger Button (replaces confusing truncated URL + Load) */}
+        <div className="flex sm:hidden flex-1 justify-center">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileAddOpen((open) => !open);
+              setTimeout(() => mobileInputRef.current?.focus(), 60);
+            }}
+            disabled={isExtracting}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition cursor-pointer ${
+              mobileAddOpen
+                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink)]"
+                : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] shadow-2xs"
+            }`}
+          >
+            {isExtracting ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+                <span>Importing…</span>
+              </>
+            ) : mobileAddOpen ? (
+              <>
+                <X className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>Close</span>
+              </>
+            ) : (
+              <>
+                <Plus className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>New Link</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* DESKTOP: Clean New-Article URL Input Bar */}
+        <form
+          onSubmit={handleSubmit}
+          className={`hidden sm:flex flex-1 min-w-0 max-w-xl items-center gap-1.5 rounded-full border bg-[var(--surface)] px-2.5 py-1 transition-all ${
+            focused
+              ? "border-[var(--accent)] ring-3 ring-[var(--accent-ring)]"
+              : "border-[var(--border)] hover:border-[var(--border-strong)]"
+          }`}
+        >
+          <BookOpen className="ml-1 h-4 w-4 shrink-0 text-[var(--ink-subtle)]" />
+          <input
+            type="url"
+            inputMode="url"
+            enterKeyHint="go"
+            value={urlInput}
+            onChange={(e) => onUrlInputChange(e.target.value)}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            placeholder="Paste a new article URL (Anthropic, OpenAI, Substack…)"
+            className="w-full min-w-0 bg-transparent px-1.5 py-0.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:outline-none"
+            disabled={isExtracting}
+          />
+          <button
+            type="submit"
+            disabled={isExtracting || !urlInput.trim()}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent-ink)] transition hover:bg-[var(--accent-hover)] disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+          >
+            {isExtracting ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>Importing…</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Read URL</span>
+              </>
+            )}
+          </button>
+        </form>
+
+        {/* Desktop View Mode Switcher */}
+        {hasArticle && (
+          <div
+            className="hidden md:flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] dark:bg-[#1f1f1d] p-0.5"
+            role="tablist"
+            aria-label="Reading view mode"
+          >
+            {(
+              [
+                { id: "split", label: "Split", icon: Columns2, keyHint: "1" },
+                { id: "visuals", label: "Visuals", icon: ImageIcon, keyHint: "2" },
+                { id: "audio", label: "Audio", icon: Headphones, keyHint: "3" },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = viewMode === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => onViewModeChange(tab.id)}
+                  title={`${tab.label} view (Key ${tab.keyHint})`}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                    active
+                      ? "bg-[var(--surface)] dark:bg-[#3a3a37] dark:ring-1 dark:ring-white/[0.08] text-[var(--ink)] shadow-xs"
+                      : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Right Utility Controls */}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenLibrary}
+            className="inline-flex h-8.5 sm:h-8 items-center justify-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 sm:px-3 text-xs font-medium text-[var(--ink)] transition hover:border-[var(--border-strong)] hover:bg-[var(--surface-muted)] cursor-pointer"
+            title="Saved Articles Library"
+            aria-label="Saved Articles Library"
+          >
+            <Library className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+            <span className="hidden lg:inline">Library</span>
+            {libraryCount > 0 && (
+              <span className="rounded-full bg-[var(--surface-muted)] px-1.5 py-0.2 text-[10px] font-mono text-[var(--ink-muted)]">
+                {libraryCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="inline-flex h-8.5 sm:h-8 items-center justify-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 sm:px-3 text-xs font-medium text-[var(--ink)] transition hover:border-[var(--border-strong)] hover:bg-[var(--surface-muted)] cursor-pointer"
+            title="Voice & Narration Settings"
+            aria-label="Voice & Narration Settings"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <span className="hidden xl:inline">{currentVoice}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleDarkMode}
+            className="flex h-8.5 w-8.5 sm:h-8 sm:w-8 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--ink)] cursor-pointer"
+            title={
+              darkMode
+                ? "Switch to light editorial paper"
+                : "Switch to dark studio mode"
+            }
+            aria-label="Toggle theme"
+          >
+            {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+
+          <Show when="signed-in">
+            <div className="ml-0.5 flex items-center">
+              <UserButton
+                appearance={{
+                  elements: {
+                    avatarBox: "h-8 w-8",
+                  },
+                }}
+              />
+            </div>
+          </Show>
+          <Show when="signed-out">
+            <SignInButton mode="modal">
+              <button
+                type="button"
+                className="rounded-full bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-ink)] transition hover:bg-[var(--accent-hover)] cursor-pointer"
+              >
+                Sign in
+              </button>
+            </SignInButton>
+          </Show>
+        </div>
+      </div>
+
+      {/* MOBILE Expandable "Import New Link" Tray */}
+      {mobileAddOpen && (
+        <div className="sm:hidden border-t border-[var(--border)] bg-[var(--surface)] px-3 py-3 shadow-md">
+          <p className="mb-2 text-[11px] text-[var(--ink-muted)]">
+            Paste any blog or article link from X, Reddit, Anthropic, or OpenAI:
+          </p>
+          <form onSubmit={handleSubmit} className="flex items-center gap-2">
+            <input
+              ref={mobileInputRef}
+              type="url"
+              inputMode="url"
+              enterKeyHint="go"
+              value={urlInput}
+              onChange={(e) => onUrlInputChange(e.target.value)}
+              placeholder="https://..."
+              className="flex-1 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:border-[var(--accent)] focus:outline-none"
+              disabled={isExtracting}
+            />
+            <button
+              type="button"
+              onClick={handlePasteFromClipboard}
+              disabled={isExtracting}
+              className="flex h-9.5 w-9.5 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] cursor-pointer"
+              title="Paste from clipboard"
+              aria-label="Paste from clipboard"
+            >
+              <ClipboardPaste className="h-4 w-4" />
+            </button>
+            <button
+              type="submit"
+              disabled={isExtracting || !urlInput.trim()}
+              className="inline-flex h-9.5 shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-ink)] disabled:opacity-45 cursor-pointer"
+            >
+              {isExtracting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <>
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Read</span>
+                </>
+              )}
+            </button>
+          </form>
+        </div>
+      )}
+    </header>
+  );
+}

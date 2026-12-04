@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <style>
+    .bg { fill: #c85a17; }
+    .bars { stroke: #ffffff; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #d4785a; }
+      .bars { stroke: #faf9f5; }
+    }
+  </style>
+  <rect class="bg" width="32" height="32" rx="8" />
+  <g
+    class="bars"
+    transform="translate(5.5 5.5) scale(0.875)"
+    stroke-width="2.15"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <path d="M2 10v3" />
+    <path d="M6 6v11" />
+    <path d="M10 3v18" />
+    <path d="M14 8v7" />
+    <path d="M18 5v13" />
+    <path d="M22 10v3" />
+  </g>
+</svg>

@@ -1,0 +1,11 @@
+{
+  "name": "folio-voice-extractor",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "@cloudflare/playwright": "^1.0.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

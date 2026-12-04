@@ -1,0 +1,113 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --bg: #faf8f4;
+  --surface: #ffffff;
+  --surface-muted: #f3efe8;
+  --border: #e6dfd3;
+  --border-strong: #d5cbb9;
+  --ink: #1a1816;
+  --ink-muted: #5f584e;
+  --ink-subtle: #8c8478;
+  --accent: #c85a17;
+  --accent-hover: #ad4b10;
+  --accent-ink: #ffffff;
+  --accent-soft: #fde8d0;
+  --accent-ring: rgba(200, 90, 23, 0.22);
+  --word-active-bg: #ffdfb8;
+  --word-active-ink: #14110f;
+  --block-active-bg: rgba(253, 232, 208, 0.32);
+}
+
+.dark {
+  color-scheme: dark;
+  /* Anthropic / Claude.ai warm matte charcoal dark theme (zero AMOLED eye strain) */
+  --bg: #262624;
+  --surface: #30302e;
+  --surface-muted: #393937;
+  --border: rgba(222, 220, 209, 0.12);
+  --border-strong: rgba(222, 220, 209, 0.22);
+  --ink: #dcdad0;
+  --ink-muted: #a6a49a;
+  --ink-subtle: #828078;
+  --accent: #d4785a;
+  --accent-hover: #df8668;
+  --accent-ink: #faf9f5;
+  --accent-soft: rgba(212, 120, 90, 0.17);
+  --accent-ring: rgba(212, 120, 90, 0.3);
+  --word-active-bg: rgba(212, 120, 90, 0.26);
+  --word-active-ink: #f4f1e8;
+  --block-active-bg: #2e2e2b;
+}
+
+@theme inline {
+  --font-sans: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-serif), ui-serif, Georgia, serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overscroll-behavior-y: none;
+  }
+
+  button,
+  a,
+  input[type="range"] {
+    touch-action: manipulation;
+  }
+}
+
+/* Subtle custom scrollbars for split reading panes */
+.reader-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.reader-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.reader-scroll::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+.reader-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-subtle);
+}
+
+/* Hide scrollbars on horizontal chip carousels on mobile */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes pulseBar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.eq-bar {
+  transform-origin: bottom;
+  animation: pulseBar 0.9s ease-in-out infinite;
+}

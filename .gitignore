@@ -1,0 +1,33 @@
+# dependencies (root & sub-packages such as cloudflare-extractor)
+node_modules/
+/.pnp
+.pnp.*
+
+# next.js
+/.next/
+/out/
+
+# cloudflare worker build & local state
+.wrangler/
+cloudflare-extractor/dist/
+.dev.vars
+.dev.vars.*
+
+# local env files (never commit API keys or secrets!)
+.env
+.env.*
+!.env.example
+
+# local article & audio cache
+/.cache/
+/data/
+
+# vercel local project metadata
+.vercel/
+
+# debug & editor
+npm-debug.log*
+*.tsbuildinfo
+next-env.d.ts
+.DS_Store
+Thumbs.db
