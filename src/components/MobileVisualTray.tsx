@@ -28,7 +28,7 @@ interface MobileVisualTrayProps {
  * (like OnePlus 15 in Chrome ~412x915). Keeps the active chart visible above scrolling prose
  * without starving text readability, and collapses into a 44px bar with one tap.
  */
-export function MobileVisualTray({
+export const MobileVisualTray = React.memo(function MobileVisualTray({
   visuals,
   displayedVisualId,
   syncedVisualId,
@@ -221,4 +221,4 @@ export function MobileVisualTray({
       )}
     </div>
   );
-}
+});

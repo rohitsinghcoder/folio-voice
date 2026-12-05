@@ -63,11 +63,13 @@ export function SettingsModal({
   const [genderFilter, setGenderFilter] = useState<"all" | VoiceGender>("all");
   const [vibeFilter, setVibeFilter] = useState<"all" | "top" | VoiceVibe>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [cachedVoices, setCachedVoices] = useState<Set<string>>(new Set());
-  const [cachedUrlMap, setCachedUrlMap] = useState<Record<string, string>>({});
+  const [localCachedVoices, setLocalCachedVoices] = useState<Set<string>>(
+    new Set()
+  );
   const [allCachedUrlMap, setAllCachedUrlMap] = useState<Record<string, string>>(
     {}
   );
+  const hasCloudCatalogRef = useRef(false);
 
   const [loadingPreviewKey, setLoadingPreviewKey] = useState<string | null>(
     null
@@ -91,9 +93,11 @@ export function SettingsModal({
     }
   }, [open, voice, model, style]);
 
-  // Eagerly fetch pre-computed Mumbai Blob CDN URLs on mount (and on open/style change)
-  // so every voice sample URL is already warm in memory before the user even taps!
+  // Fetch pre-computed CDN voice catalog once when opened (or per model/style only in local disk mode)
   useEffect(() => {
+    if (!open) return;
+    if (hasCloudCatalogRef.current) return;
+
     let cancelled = false;
     const params = new URLSearchParams({
       status: "1",
@@ -112,16 +116,16 @@ export function SettingsModal({
           cachedUrls?: Record<string, string>;
           allCachedUrls?: Record<string, string>;
         }) => {
-          if (!cancelled) {
-            if (Array.isArray(data.cachedVoices)) {
-              setCachedVoices(new Set(data.cachedVoices));
-            }
-            if (data.cachedUrls && typeof data.cachedUrls === "object") {
-              setCachedUrlMap(data.cachedUrls);
-            }
-            if (data.allCachedUrls && typeof data.allCachedUrls === "object") {
-              setAllCachedUrlMap(data.allCachedUrls);
-            }
+          if (cancelled) return;
+          if (
+            data.allCachedUrls &&
+            typeof data.allCachedUrls === "object" &&
+            Object.keys(data.allCachedUrls).length > 0
+          ) {
+            hasCloudCatalogRef.current = true;
+            setAllCachedUrlMap(data.allCachedUrls);
+          } else if (Array.isArray(data.cachedVoices)) {
+            setLocalCachedVoices(new Set(data.cachedVoices));
           }
         }
       )
@@ -130,6 +134,22 @@ export function SettingsModal({
       cancelled = true;
     };
   }, [open, draftModel, draftStyle]);
+
+  // Derive active model/style CDN URLs in memory with zero extra network calls
+  const { cachedUrlMap, cachedVoices } = useMemo(() => {
+    const urls: Record<string, string> = {};
+    const voices = new Set<string>(localCachedVoices);
+    for (const v of VOICE_OPTIONS) {
+      const direct =
+        allCachedUrlMap[`${v.id}|${draftModel}|${draftStyle}`] ||
+        allCachedUrlMap[`${v.id}|*|${draftStyle}`];
+      if (direct) {
+        urls[v.id] = direct;
+        voices.add(v.id);
+      }
+    }
+    return { cachedUrlMap: urls, cachedVoices: voices };
+  }, [allCachedUrlMap, localCachedVoices, draftModel, draftStyle]);
 
   // Warm TCP/TLS connection to the Blob CDN origin as soon as URLs arrive
   useEffect(() => {
@@ -186,8 +206,16 @@ export function SettingsModal({
     if (!open) {
       stopPreview();
       setPreviewError(null);
+      return;
     }
-  }, [open, stopPreview]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        handleCommitAndClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, stopPreview, handleCommitAndClose]);
 
   useEffect(() => {
     return () => {
@@ -249,7 +277,7 @@ export function SettingsModal({
           if (activeRequestIdRef.current !== reqId) return;
           playableUrl = URL.createObjectURL(blob);
           blobUrlCacheRef.current.set(cacheKey, playableUrl);
-          setCachedVoices((prev) => new Set(prev).add(targetVoice));
+          setLocalCachedVoices((prev) => new Set(prev).add(targetVoice));
         }
 
         if (!previewAudioRef.current) {
@@ -323,6 +351,9 @@ export function SettingsModal({
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 dark:bg-black/75 sm:p-4 backdrop-blur-xs"
       onClick={handleCommitAndClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Voice and Reading Studio"
     >
       <div
         className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl pb-[env(safe-area-inset-bottom)]"
@@ -440,13 +471,15 @@ export function SettingsModal({
                 const isInstant = cachedVoices.has(v.id);
 
                 return (
-                  <div
+                  <button
                     key={v.id}
+                    type="button"
                     onClick={() => {
                       setDraftVoice(v.id);
                       playPreview(v.id, draftModel, draftStyle, uiKey);
                     }}
-                    className={`group flex items-center justify-between gap-2.5 rounded-2xl border p-3 text-left transition cursor-pointer ${
+                    aria-pressed={selected}
+                    className={`group flex w-full items-center justify-between gap-2.5 rounded-2xl border p-3 text-left transition cursor-pointer ${
                       isPlayingSample
                         ? "border-[var(--accent)] dark:border-[var(--accent)]/60 bg-[var(--accent-soft)]/50 ring-1 ring-[var(--accent)]/40"
                         : selected
@@ -455,20 +488,13 @@ export function SettingsModal({
                     }`}
                   >
                     {/* Play / Audition Circle */}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDraftVoice(v.id);
-                        playPreview(v.id, draftModel, draftStyle, uiKey);
-                      }}
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition cursor-pointer ${
+                    <span
+                      aria-hidden="true"
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition ${
                         isPlayingSample
                           ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] shadow-xs"
                           : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] group-hover:border-[var(--accent)] group-hover:text-[var(--accent)]"
                       }`}
-                      title={`Audition ${v.name}`}
-                      aria-label={`Audition ${v.name}`}
                     >
                       {isLoading ? (
                         <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
@@ -477,11 +503,11 @@ export function SettingsModal({
                       ) : (
                         <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
                       )}
-                    </button>
+                    </span>
 
                     {/* Voice Metadata */}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1">
+                    <span className="min-w-0 flex-1 block">
+                      <span className="flex flex-wrap items-center gap-1">
                         <span className="text-sm font-semibold text-[var(--ink)]">
                           {v.name}
                         </span>
@@ -505,20 +531,20 @@ export function SettingsModal({
                             <Zap className="h-2.5 w-2.5" />
                           </span>
                         )}
-                      </div>
-                      <p className="mt-0.5 text-[11px] leading-snug text-[var(--ink-muted)]">
+                      </span>
+                      <span className="mt-0.5 block text-[11px] leading-snug text-[var(--ink-muted)]">
                         {isLoading
                           ? "Generating sample (~3s)…"
                           : isPlayingSample
                           ? "Playing voice sample…"
                           : v.description}
-                      </p>
-                    </div>
+                      </span>
+                    </span>
 
                     {/* Active Selection Check or Equalizer */}
-                    <div className="shrink-0">
+                    <span className="shrink-0">
                       {isPlayingSample ? (
-                        <div className="flex h-4 items-end gap-0.5" aria-hidden="true">
+                        <span className="flex h-4 items-end gap-0.5" aria-hidden="true">
                           {[0, 140, 280].map((delay, i) => (
                             <span
                               key={i}
@@ -529,12 +555,12 @@ export function SettingsModal({
                               className="w-0.5 rounded-full bg-[var(--accent)] eq-bar"
                             />
                           ))}
-                        </div>
+                        </span>
                       ) : selected ? (
                         <Check className="h-4 w-4 text-[var(--accent)]" />
                       ) : null}
-                    </div>
-                  </div>
+                    </span>
+                  </button>
                 );
               })}
             </div>
@@ -553,46 +579,42 @@ export function SettingsModal({
                 const isPlayingSample = playingPreviewKey === uiKey;
 
                 return (
-                  <div
+                  <button
                     key={m.id}
+                    type="button"
                     onClick={() => {
                       setDraftModel(m.id);
                       playPreview(draftVoice, m.id, draftStyle, uiKey);
                     }}
-                    className={`rounded-2xl border p-3 text-left transition cursor-pointer ${
+                    aria-pressed={selected}
+                    className={`w-full rounded-2xl border p-3 text-left transition cursor-pointer ${
                       selected
                         ? "border-[var(--accent)] dark:border-[var(--accent)]/55 bg-[var(--accent-soft)]/30 ring-1 ring-[var(--accent)]/30"
                         : "border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)]"
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                    <span className="flex items-start justify-between gap-2">
+                      <span className="min-w-0 block">
+                        <span className="flex items-center gap-1.5">
                           <span className="text-xs font-semibold text-[var(--ink)]">
                             {m.label}
                           </span>
                           {selected && (
                             <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                           )}
-                        </div>
-                        <p className="mt-1 text-[11px] leading-relaxed text-[var(--ink-muted)]">
+                        </span>
+                        <span className="mt-1 block text-[11px] leading-relaxed text-[var(--ink-muted)]">
                           {m.description}
-                        </p>
-                      </div>
+                        </span>
+                      </span>
 
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDraftModel(m.id);
-                          playPreview(draftVoice, m.id, draftStyle, uiKey);
-                        }}
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition cursor-pointer ${
+                      <span
+                        aria-hidden="true"
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition ${
                           isPlayingSample
                             ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
-                            : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                            : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)]"
                         }`}
-                        aria-label={`Test ${m.label}`}
                       >
                         {isLoading ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
@@ -601,9 +623,9 @@ export function SettingsModal({
                         ) : (
                           <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
                         )}
-                      </button>
-                    </div>
-                  </div>
+                      </span>
+                    </span>
+                  </button>
                 );
               })}
             </div>
@@ -622,13 +644,15 @@ export function SettingsModal({
                 const isPlayingSample = playingPreviewKey === uiKey;
 
                 return (
-                  <div
+                  <button
                     key={s.id}
+                    type="button"
                     onClick={() => {
                       setDraftStyle(s.id);
                       playPreview(draftVoice, draftModel, s.id, uiKey);
                     }}
-                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
+                    aria-pressed={selected}
+                    className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
                       selected
                         ? "border-[var(--accent)] dark:border-[var(--accent)]/55 bg-[var(--accent-soft)]/30 font-medium text-[var(--ink)]"
                         : "border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:border-[var(--border-strong)]"
@@ -637,19 +661,13 @@ export function SettingsModal({
                     <span className="text-xs font-semibold text-[var(--ink)] truncate">
                       {s.label}
                     </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDraftStyle(s.id);
-                        playPreview(draftVoice, draftModel, s.id, uiKey);
-                      }}
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition cursor-pointer ${
+                    <span
+                      aria-hidden="true"
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition ${
                         isPlayingSample
                           ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
-                          : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                          : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)]"
                       }`}
-                      aria-label={`Preview ${s.label} style`}
                     >
                       {isLoading ? (
                         <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" />
@@ -658,8 +676,8 @@ export function SettingsModal({
                       ) : (
                         <Play className="h-3 w-3 fill-current ml-0.5" />
                       )}
-                    </button>
-                  </div>
+                    </span>
+                  </button>
                 );
               })}
             </div>

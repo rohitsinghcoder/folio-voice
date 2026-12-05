@@ -37,7 +37,7 @@ interface TopBarProps {
   currentVoice: string;
 }
 
-export function TopBar({
+export const TopBar = React.memo(function TopBar({
   urlInput,
   onUrlInputChange,
   onExtractUrl,
@@ -341,4 +341,4 @@ export function TopBar({
       )}
     </header>
   );
-}
+});

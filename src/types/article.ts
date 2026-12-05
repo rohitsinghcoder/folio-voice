@@ -1,4 +1,10 @@
-export type BlockType = "heading" | "paragraph" | "quote" | "list-item" | "caption";
+export type BlockType =
+  | "heading"
+  | "paragraph"
+  | "quote"
+  | "list-item"
+  | "caption"
+  | "code";
 
 export interface ArticleBlock {
   id: string;
@@ -77,6 +83,8 @@ export interface SectionAudioData {
   audioUrl: string;
   duration: number;
   alignmentSource: "gemini-transcribe" | "estimated";
+  /** True while server-side Gemini Transcribe alignment is finishing in the background */
+  alignmentPending?: boolean;
   blockTimings: BlockTiming[];
   wordTimings: WordTiming[];
 }

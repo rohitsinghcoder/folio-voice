@@ -36,6 +36,8 @@ interface TextPaneProps {
   showInlineVisualChips: boolean;
 }
 
+const EMPTY_WORDS: string[] = [];
+
 interface MemoBlockRowProps {
   block: ArticleBlock;
   words: string[];
@@ -197,6 +199,15 @@ const ArticleBlockRow = React.memo(function ArticleBlockRow({
             <p className="m-0">{renderWords()}</p>
           </div>
         )}
+
+        {block.type === "code" && (
+          <pre
+            onClick={(e) => e.stopPropagation()}
+            className="reader-scroll overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/75 p-3.5 font-mono text-[12.5px] leading-relaxed text-[var(--ink)]"
+          >
+            <code>{block.text}</code>
+          </pre>
+        )}
       </div>
 
       {showInlineVisualChips &&
@@ -319,7 +330,7 @@ const ChapterCarousel = React.memo(function ChapterCarousel({
   );
 });
 
-export function TextPane({
+export const TextPane = React.memo(function TextPane({
   article,
   activeSectionIndex,
   activeBlockId,
@@ -586,7 +597,7 @@ export function TextPane({
                 <ArticleBlockRow
                   key={block.id}
                   block={block}
-                  words={wordsByBlockId.get(block.id) || []}
+                  words={wordsByBlockId.get(block.id) || EMPTY_WORDS}
                   isByline={block.index === 1 && Boolean(article.byline)}
                   isActiveBlock={isActiveBlock}
                   isUpcomingBlock={isUpcomingBlock}
@@ -625,4 +636,4 @@ export function TextPane({
       )}
     </div>
   );
-}
+});

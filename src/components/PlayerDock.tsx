@@ -85,7 +85,7 @@ export function PlayerDock({
 }: PlayerDockProps) {
   const [minimized, setMinimized] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
-  const touchStartYRef = useRef<number | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   // Direct-DOM refs for 120fps zero-re-render scrubbing (no audio seek / text sync until release!)
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -120,14 +120,18 @@ export function PlayerDock({
   const handleTouchStart = (e: React.TouchEvent) => {
     // Don't hijack scrubber drags
     if ((e.target as HTMLElement)?.closest("[data-scrubber]")) return;
-    touchStartYRef.current = e.touches[0]?.clientY ?? null;
+    const t = e.touches[0];
+    touchStartRef.current = t ? { x: t.clientX, y: t.clientY } : null;
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
-    if (touchStartYRef.current === null) return;
-    const endY = e.changedTouches[0]?.clientY ?? touchStartYRef.current;
-    const dy = endY - touchStartYRef.current;
-    touchStartYRef.current = null;
+    if (!touchStartRef.current) return;
+    const t = e.changedTouches[0];
+    const dx = (t?.clientX ?? touchStartRef.current.x) - touchStartRef.current.x;
+    const dy = (t?.clientY ?? touchStartRef.current.y) - touchStartRef.current.y;
+    touchStartRef.current = null;
+    // Require predominantly vertical swipe so diagonal/horizontal swipes never collapse dock
+    if (Math.abs(dy) < Math.abs(dx) * 1.25) return;
     if (dy > 24 && !minimized) {
       setMinimizedPersisted(true);
     } else if (dy < -24 && minimized) {
@@ -604,12 +608,17 @@ export function PlayerDock({
                       {formatTime(shownTime)} / {formatTime(duration)}
                     </span>
                     {currentSectionAudio.alignmentSource ===
-                      "gemini-transcribe" && (
+                      "gemini-transcribe" ? (
                       <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-1.5 py-0.2 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
                         <Sparkles className="h-2.5 w-2.5" />
                         Word-synced
                       </span>
-                    )}
+                    ) : currentSectionAudio.alignmentPending ? (
+                      <span className="inline-flex items-center gap-1 rounded bg-[var(--accent-soft)]/70 px-1.5 py-0.2 text-[10px] font-medium text-[var(--accent)]">
+                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                        Syncing words…
+                      </span>
+                    ) : null}
                     {isPrefetchingNext && (
                       <span className="hidden lg:inline-flex items-center gap-1 text-[10px] text-[var(--ink-subtle)]">
                         <Loader2 className="h-2.5 w-2.5 animate-spin" />

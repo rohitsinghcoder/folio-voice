@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { getDb, hasDatabase } from "@/db";
 import {
   articles,
@@ -77,15 +77,15 @@ export function getArticleDir(articleId: string): string {
   return path.join(DATA_ROOT, safeId);
 }
 
-export function getVisualsDir(articleId: string): string {
+export function getVisualsDir(articleId: string, create = true): string {
   const dir = path.join(getArticleDir(articleId), "visuals");
-  ensureDir(dir);
+  if (create) ensureDir(dir);
   return dir;
 }
 
-export function getAudioDir(articleId: string): string {
+export function getAudioDir(articleId: string, create = true): string {
   const dir = path.join(getArticleDir(articleId), "audio");
-  ensureDir(dir);
+  if (create) ensureDir(dir);
   return dir;
 }
 
@@ -296,6 +296,54 @@ export async function deleteArticle(
   return true;
 }
 
+export async function invalidateArticleMediaCache(
+  articleId: string,
+  keepVisualUrls?: Set<string>
+): Promise<void> {
+  if (hasDatabase()) {
+    const db = getDb();
+    const [existingRows, audioRows] = await Promise.all([
+      db
+        .select({ visuals: articles.visuals })
+        .from(articles)
+        .where(eq(articles.id, articleId))
+        .limit(1),
+      db
+        .select({ audioUrl: sectionAudio.audioUrl })
+        .from(sectionAudio)
+        .where(eq(sectionAudio.articleId, articleId)),
+    ]);
+
+    const urlsToDelete: string[] = [];
+    for (const a of audioRows) {
+      urlsToDelete.push(a.audioUrl);
+    }
+    const prevVisuals = existingRows[0]?.visuals || [];
+    for (const v of prevVisuals) {
+      if (!keepVisualUrls || !keepVisualUrls.has(v.imageUrl)) {
+        urlsToDelete.push(v.imageUrl);
+      }
+    }
+
+    if (audioRows.length > 0) {
+      await db
+        .delete(sectionAudio)
+        .where(eq(sectionAudio.articleId, articleId));
+    }
+
+    if (urlsToDelete.length > 0) {
+      await deleteCloudMediaUrls(urlsToDelete);
+    }
+    return;
+  }
+
+  // Local disk cleanup for stale audio files on re-extraction
+  const audioDir = getAudioDir(articleId, false);
+  if (fs.existsSync(audioDir)) {
+    fs.rmSync(audioDir, { recursive: true, force: true });
+  }
+}
+
 export async function listArticles(userId?: string): Promise<ArticleSummary[]> {
   if (hasDatabase()) {
     const db = getDb();
@@ -312,11 +360,30 @@ export async function listArticles(userId?: string): Promise<ArticleSummary[]> {
       audioCounts.map((r) => [r.articleId, r.cachedCount])
     );
 
+    const summaryColumns = {
+      id: articles.id,
+      url: articles.url,
+      domain: articles.domain,
+      title: articles.title,
+      byline: articles.byline,
+      publishedAt: articles.publishedAt,
+      extractedAt: articles.extractedAt,
+      wordCount: articles.wordCount,
+      estimatedMinutes: articles.estimatedMinutes,
+      visualCount: articles.visualCount,
+      sectionCount: articles.sectionCount,
+    };
+
     if (userId) {
       const userRows = await db
         .select({
-          article: articles,
-          ua: userArticles,
+          article: summaryColumns,
+          ua: {
+            activeSectionIndex: userArticles.activeSectionIndex,
+            playbackTimeSec: userArticles.playbackTimeSec,
+            progressPct: userArticles.progressPct,
+            isBookmarked: userArticles.isBookmarked,
+          },
         })
         .from(userArticles)
         .innerJoin(articles, eq(userArticles.articleId, articles.id))
@@ -345,10 +412,18 @@ export async function listArticles(userId?: string): Promise<ArticleSummary[]> {
       }
     }
 
-    // Fallback: return globally cached articles if user hasn't linked any yet
-    const allRows = await db
-      .select()
-      .from(articles)
+    // Fallback: show only shared/seeded starter articles (createdByUserId IS NULL) or own articles,
+    // never leaking other users' private extractions — and project summary columns only.
+    const baseQuery = db.select(summaryColumns).from(articles);
+    const allRows = await (userId
+      ? baseQuery.where(
+          or(
+            isNull(articles.createdByUserId),
+            eq(articles.createdByUserId, userId)
+          )
+        )
+      : baseQuery
+    )
       .orderBy(desc(articles.extractedAt))
       .limit(50);
 
@@ -655,6 +730,37 @@ export async function saveUserProgress(
         ),
         lastOpenedAt: new Date(),
       },
+    });
+}
+
+export async function updateUserArticleFlags(
+  userId: string,
+  articleId: string,
+  flags: { isBookmarked?: boolean; isArchived?: boolean }
+): Promise<void> {
+  if (!hasDatabase()) return;
+  const db = getDb();
+  const setPatch: Partial<typeof userArticles.$inferInsert> = {};
+  if (typeof flags.isBookmarked === "boolean") {
+    setPatch.isBookmarked = flags.isBookmarked;
+  }
+  if (typeof flags.isArchived === "boolean") {
+    setPatch.isArchived = flags.isArchived;
+  }
+  if (Object.keys(setPatch).length === 0) return;
+
+  await db
+    .insert(userArticles)
+    .values({
+      userId,
+      articleId,
+      isBookmarked: flags.isBookmarked ?? false,
+      isArchived: flags.isArchived ?? false,
+      lastOpenedAt: new Date(),
+    })
+    .onConflictDoUpdate({
+      target: [userArticles.userId, userArticles.articleId],
+      set: setPatch,
     });
 }
 

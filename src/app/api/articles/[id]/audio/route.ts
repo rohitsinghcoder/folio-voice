@@ -1,11 +1,14 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { checkAndRecordUsage, requireAuthorizedUser } from "@/lib/auth";
 import {
   loadAllCachedSectionAudio,
   loadArticle,
   loadCachedSectionAudio,
 } from "@/lib/cache";
-import { getOrGenerateSectionAudio } from "@/lib/tts";
+import {
+  getOrGenerateSectionAudio,
+  hasInFlightSectionAudio,
+} from "@/lib/tts";
 import {
   DEFAULT_TTS_MODEL,
   DEFAULT_VOICE,
@@ -25,16 +28,30 @@ export async function GET(
   if (!authResult.ok) return authResult.response;
 
   const { id } = await context.params;
-  const article = await loadArticle(id);
-  if (!article) {
-    return NextResponse.json({ error: "Article not found" }, { status: 404 });
-  }
-
   const { searchParams } = new URL(request.url);
   const voice = searchParams.get("voice") || DEFAULT_VOICE;
   const model = (searchParams.get("model") ||
     DEFAULT_TTS_MODEL) as GeminiTtsModelId;
   const style = (searchParams.get("style") || "editorial") as NarrationStyleId;
+
+  // Fast single-section lookup (used to poll for upgraded background word alignment)
+  const sectionParam = searchParams.get("sectionIndex");
+  if (sectionParam !== null) {
+    const secIdx = Number(sectionParam);
+    if (!Number.isInteger(secIdx) || secIdx < 0) {
+      return NextResponse.json(
+        { error: "Invalid sectionIndex" },
+        { status: 400 }
+      );
+    }
+    const audio = await loadCachedSectionAudio(id, secIdx, voice, model, style);
+    return NextResponse.json({ audio });
+  }
+
+  const article = await loadArticle(id);
+  if (!article) {
+    return NextResponse.json({ error: "Article not found" }, { status: 404 });
+  }
 
   const cached = await loadAllCachedSectionAudio(
     id,
@@ -68,6 +85,7 @@ export async function POST(
       style?: NarrationStyleId;
       enableWordAlignment?: boolean;
       forceRegenerate?: boolean;
+      waitForAlignment?: boolean;
     };
 
     const sectionIndex = Number(body.sectionIndex ?? 0);
@@ -85,13 +103,24 @@ export async function POST(
     const voice = body.voice || DEFAULT_VOICE;
     const model = body.model || DEFAULT_TTS_MODEL;
     const style = body.style || "editorial";
+    const forceRegenerate = Boolean(body.forceRegenerate);
 
-    // Only count against daily quota if this section is not already cached
-    const alreadyCached = body.forceRegenerate
-      ? null
-      : await loadCachedSectionAudio(id, sectionIndex, voice, model, style);
+    // Return cached immediately (avoids redundant double DB lookup)
+    if (!forceRegenerate) {
+      const cached = await loadCachedSectionAudio(
+        id,
+        sectionIndex,
+        voice,
+        model,
+        style
+      );
+      if (cached) {
+        return NextResponse.json({ audio: cached });
+      }
+    }
 
-    if (!alreadyCached) {
+    // Only charge daily quota when we're actually starting a new synthesis (not deduping an in-flight call)
+    if (!hasInFlightSectionAudio(id, sectionIndex, voice, model, style)) {
       const quota = await checkAndRecordUsage(
         authResult.user.userId,
         "tts_section",
@@ -113,7 +142,10 @@ export async function POST(
       model,
       style,
       enableWordAlignment: body.enableWordAlignment !== false,
-      forceRegenerate: Boolean(body.forceRegenerate),
+      forceRegenerate,
+      waitForAlignment: body.waitForAlignment !== false,
+      scheduleBackground: (fn) => after(fn),
+      skipCacheLookup: true,
     });
 
     return NextResponse.json({ audio });

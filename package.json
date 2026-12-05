@@ -6,11 +6,14 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "db:push": "drizzle-kit push",
+    "db:studio": "drizzle-kit studio"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.11.0",
-    "@google/genai": "latest",
+    "@google/genai": "^3.7.0",
     "@neondatabase/serverless": "^1.2.2",
     "@vercel/blob": "^2.9.0",
     "drizzle-orm": "^0.45.4",
@@ -18,7 +21,6 @@
     "lucide-react": "^0.511.0",
     "next": "^15.3.0",
     "playwright": "^1.52.0",
-    "playwright-core": "^1.65.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

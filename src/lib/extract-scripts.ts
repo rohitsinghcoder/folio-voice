@@ -1,12 +1,27 @@
 export const SCROLL_PAGE_SCRIPT = `(async () => {
   const total = Math.min(document.body.scrollHeight, 24000);
-  const step = 700;
+  const step = Math.max(850, Math.round(window.innerHeight * 0.9));
   for (let y = 0; y < total; y += step) {
     window.scrollTo(0, y);
-    await new Promise(function(r) { setTimeout(r, 120); });
+    await new Promise(function(r) { setTimeout(r, 60); });
   }
   window.scrollTo(0, 0);
-  await new Promise(function(r) { setTimeout(r, 350); });
+  const pendingImgs = Array.from(document.querySelectorAll("img"))
+    .filter(function(img) { return !img.complete && img.loading !== "lazy"; })
+    .slice(0, 20);
+  await Promise.race([
+    Promise.all([
+      document.fonts ? document.fonts.ready.catch(function() {}) : Promise.resolve(),
+      Promise.all(pendingImgs.map(function(img) {
+        return new Promise(function(resolve) {
+          img.addEventListener("load", resolve, { once: true });
+          img.addEventListener("error", resolve, { once: true });
+        });
+      }))
+    ]),
+    new Promise(function(r) { setTimeout(r, 900); })
+  ]);
+  await new Promise(function(r) { setTimeout(r, 150); });
 })()`;
 
 export const HIDE_STICKY_OVERLAYS_SCRIPT = `(() => {
@@ -23,7 +38,11 @@ export const HIDE_STICKY_OVERLAYS_SCRIPT = `(() => {
 
 export const EXTRACT_DOM_SCRIPT = `(() => {
   function cleanText(str) {
-    return (str || "").replace(/\\u00a0/g, " ").replace(/\\s+/g, " ").trim();
+    return (str || "")
+      .replace(/[\\u200b-\\u200d\\u2060\\ufeff]/g, "")
+      .replace(/\\u00a0/g, " ")
+      .replace(/\\s+/g, " ")
+      .trim();
   }
 
   function getMeta(selectors) {
@@ -47,7 +66,12 @@ export const EXTRACT_DOM_SCRIPT = `(() => {
     for (const el of candidates) {
       const ps = Array.from(el.querySelectorAll("p"));
       let textLen = 0;
-      for (const p of ps) textLen += cleanText(p.textContent || "").length;
+      for (const p of ps) {
+        if (p.closest("nav, footer, aside, dialog, [role='dialog'], [aria-hidden='true']")) {
+          continue;
+        }
+        textLen += cleanText(p.textContent || "").length;
+      }
       const bonus = el.tagName === "ARTICLE" ? 1.15 : 1.0;
       const score = textLen * bonus;
       if (score > bestScore) {
@@ -59,29 +83,49 @@ export const EXTRACT_DOM_SCRIPT = `(() => {
   }
 
   const root = findMainRoot();
-
-  const h1El = root.querySelector("h1") || document.querySelector("h1");
+  const rootH1 = root.querySelector("h1");
+  const h1El = rootH1 || document.querySelector("h1");
   const title =
     cleanText(h1El ? h1El.textContent : "") ||
     getMeta(['meta[property="og:title"]', 'meta[name="twitter:title"]']) ||
     cleanText(document.title) ||
     "Untitled Article";
 
-  let publishedAt = getMeta([
-    'meta[property="article:published_time"]',
-    'meta[name="publish-date"]',
-    'meta[name="date"]',
-    "time[datetime]",
-  ]);
-  if (!publishedAt) {
-    const timeEl = document.querySelector("time");
-    if (timeEl) publishedAt = cleanText(timeEl.textContent || "");
-  }
-
   const excerpt = getMeta([
     'meta[property="og:description"]',
     'meta[name="description"]',
   ]);
+
+  const DATE_ONLY_REGEX =
+    /^(?:(?:published|posted|updated)(?:\\s+on)?[:\\s]+)?(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}|\\d{1,2}\\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\s+\\d{4}|\\d{4}-\\d{2}-\\d{2})$/i;
+
+  const NOISE_TOKEN_REGEX =
+    /^(?:(?:site|page|global|article|post|blog|entry|main|left|right|sticky|fixed|floating|bottom|top|inline|card|section|widget)[-_])?(?:cookies?|cookie[-_]?(?:banner|notice|consent|bar|modal|popup|dialog|settings|preferences)|consent[-_]?(?:banner|notice|bar|modal|popup|dialog)|newsletter(?:[-_]?(?:signup|sign[-_]?up|form|box|card|banner|cta|widget|container|wrapper|section|bar|block|modal|subscribe))?|subscribe(?:[-_]?(?:box|form|card|banner|cta|widget|container|wrapper|section|bar|block|modal))?|share[-_]?(?:bar|buttons|links|widget|tools|menu|box|panel|section|container|actions)|social[-_]?(?:share|links|buttons|bar|icons|widget|menu)|related[-_]?(?:posts|articles|stories|content|links|reads|reading|items|cards|section|container|wrapper|list|grid)|keep[-_]?reading|read[-_]?next|more[-_]?(?:stories|articles|posts|reads)|recommended[-_]?(?:posts|articles|stories|reads|reading)|breadcrumbs?|table[-_]?of[-_]?contents|toc(?:[-_]?(?:nav|navigation|menu|list|sidebar|panel|box|drawer|widget|wrapper|container|aside|rail|tree|links|items))?|sidebar(?:[-_]?(?:nav|menu|panel|wrapper|container|widget|widgets|left|right|inner|content|area|rail|column|col))?|site[-_]?nav(?:igation)?|nav[-_]?bar|navbar|site[-_]?footer|page[-_]?footer|article[-_]?footer|post[-_]?footer|entry[-_]?footer|footer)(?:[-_]?(?:wrapper|container|inner|box|section|block|area|bar|panel|widget|list|nav|menu|links|buttons|cards?|grid))?$/;
+
+  const RELATED_HEADING_REGEX =
+    /^(keep reading|read next|read more|more stories|more articles|more posts|more from\\b.*|related(?:\\s+(?:articles|posts|stories|reading|content|research|news))?|recommended(?:\\s+(?:for you|reading|articles|posts|stories))?|up next|you may also like|you might also like|continue reading|latest(?:\\s+(?:news|articles|posts|stories))?|popular(?:\\s+(?:articles|posts|stories))?|trending(?:\\s+(?:now|stories|articles))?)$/i;
+
+  function proseLengthInside(el) {
+    let total = 0;
+    for (const p of Array.from(el.querySelectorAll("p"))) {
+      if (p.closest("a, nav, footer, aside, dialog, [role='dialog'], [aria-hidden='true']")) {
+        continue;
+      }
+      const len = cleanText(p.textContent || "").length;
+      if (len >= 80) total += len;
+    }
+    return total;
+  }
+
+  function hasLongProseOutsideLinks(el) {
+    for (const p of Array.from(el.querySelectorAll("p"))) {
+      if (p.closest("a")) continue;
+      if (cleanText(p.textContent || "").length >= 140) return true;
+    }
+    return false;
+  }
+
+  const rootProseLen = proseLengthInside(root);
 
   function isVisible(el) {
     const style = window.getComputedStyle(el);
@@ -92,12 +136,70 @@ export const EXTRACT_DOM_SCRIPT = `(() => {
     ) {
       return false;
     }
+    // Elements with display: contents generate no layout box (0x0 rect),
+    // but their children still render normally in the page layout.
+    if (style.display === "contents") {
+      return true;
+    }
     const rect = el.getBoundingClientRect();
-    return rect.width > 1 && rect.height > 1;
+    if (rect.width > 1 && rect.height > 1) {
+      return true;
+    }
+    const tag = el.tagName.toLowerCase();
+    if (
+      (tag === "div" || tag === "section" || tag === "span" || tag === "article" || tag === "main") &&
+      el.children.length > 0 &&
+      style.overflow !== "hidden" &&
+      style.overflow !== "clip" &&
+      style.overflowY !== "hidden" &&
+      style.overflowY !== "clip" &&
+      style.clip === "auto" &&
+      (!style.clipPath || style.clipPath === "none")
+    ) {
+      return true;
+    }
+    return false;
   }
 
+  function hasNoiseToken(el) {
+    const tokens = [];
+    if (typeof el.className === "string" && el.className) {
+      for (const rawTok of el.className.split(/\\s+/)) {
+        if (!rawTok) continue;
+        // Skip Tailwind state/breakpoint/container variant classes (e.g. toc-visible:@md:col-span-8)
+        // and arbitrary CSS value/selector classes.
+        if (/[:[\\]()]/.test(rawTok)) continue;
+        let norm = rawTok.replace(/__[a-zA-Z0-9_-]{4,}$/, "");
+        const underIdx = norm.indexOf("_");
+        if (underIdx > 0 && underIdx < norm.length - 1 && /^[A-Z]/.test(norm)) {
+          norm = norm.slice(underIdx + 1);
+        }
+        norm = norm.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+        tokens.push(norm);
+      }
+    }
+    if (el.id) {
+      tokens.push(
+        el.id.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase().trim()
+      );
+    }
+    for (const tok of tokens) {
+      if (NOISE_TOKEN_REGEX.test(tok)) return true;
+    }
+    return false;
+  }
+
+  const noiseCache = new WeakMap();
+
   function isNoiseContainer(el) {
-    if (el === root) return false;
+    if (!el || el === root) return false;
+    if (noiseCache.has(el)) return noiseCache.get(el);
+    const res = computeIsNoiseContainer(el);
+    noiseCache.set(el, res);
+    return res;
+  }
+
+  function computeIsNoiseContainer(el) {
     const tag = el.tagName.toLowerCase();
     if (
       tag === "nav" ||
@@ -119,22 +221,122 @@ export const EXTRACT_DOM_SCRIPT = `(() => {
       role === "banner" ||
       role === "contentinfo" ||
       role === "complementary" ||
-      role === "search"
+      role === "search" ||
+      role === "dialog" ||
+      role === "alertdialog"
     ) {
       return true;
     }
     if (tag === "header" && !el.querySelector("h1")) {
       return true;
     }
-    const cls = ((typeof el.className === "string" ? el.className : "") + " " + (el.id || "")).toLowerCase();
+
+    // Structural guard: never let class/id/heading heuristics discard the main heading or body wrapper
+    if (rootH1 && (el === rootH1 || el.contains(rootH1))) {
+      return false;
+    }
+    if (rootProseLen >= 180 && proseLengthInside(el) >= rootProseLen * 0.45) {
+      return false;
+    }
+
+    const testId = (el.getAttribute("data-testid") || "").toLowerCase();
     if (
-      /\\b(cookie|consent|newsletter|subscribe|share-bar|social-share|related-posts|related-articles|breadcrumb|toc|table-of-contents|sidebar|site-nav|navbar|footer)\\b/.test(
-        cls
-      )
+      testId === "author-list" ||
+      testId === "related-articles" ||
+      testId === "keep-reading" ||
+      el.getAttribute("data-article-hero-actions") === "true"
     ) {
       return true;
     }
+
+    if (hasNoiseToken(el)) {
+      return true;
+    }
+
+    if (tag === "div" || tag === "section") {
+      const firstHeading = el.querySelector("h2, h3, h4");
+      if (firstHeading) {
+        const headingText = cleanText(firstHeading.textContent || "");
+        if (
+          RELATED_HEADING_REGEX.test(headingText) &&
+          !hasLongProseOutsideLinks(el) &&
+          el.querySelectorAll("a[href]").length >= 2
+        ) {
+          return true;
+        }
+      }
+    }
+
     return false;
+  }
+
+  function isInsideNoise(el) {
+    let cur = el;
+    while (cur && cur !== root && cur !== document.body) {
+      if (isNoiseContainer(cur)) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function extractJsonLdDate() {
+    for (const script of Array.from(document.querySelectorAll('script[type="application/ld+json"]'))) {
+      try {
+        const parsed = JSON.parse(script.textContent || "");
+        const stack = Array.isArray(parsed) ? [...parsed] : [parsed];
+        while (stack.length > 0) {
+          const obj = stack.shift();
+          if (!obj || typeof obj !== "object") continue;
+          if (typeof obj.datePublished === "string" && cleanText(obj.datePublished)) {
+            return cleanText(obj.datePublished);
+          }
+          if (Array.isArray(obj["@graph"])) {
+            stack.push(...obj["@graph"]);
+          }
+        }
+      } catch {
+        // Ignore malformed JSON-LD
+      }
+    }
+    return undefined;
+  }
+
+  let publishedAt =
+    getMeta([
+      'meta[property="article:published_time"]',
+      'meta[name="article:published_time"]',
+      'meta[name="publish-date"]',
+      'meta[name="date"]',
+      'meta[name="DC.date.issued"]',
+      'meta[itemprop="datePublished"]',
+    ]) || extractJsonLdDate();
+
+  if (!publishedAt) {
+    for (const timeEl of Array.from(root.querySelectorAll("time"))) {
+      if (timeEl.closest("a") || isInsideNoise(timeEl)) continue;
+      const dt = cleanText(timeEl.getAttribute("datetime") || timeEl.textContent || "");
+      if (dt) {
+        publishedAt = dt;
+        break;
+      }
+    }
+  }
+
+  if (!publishedAt) {
+    const metaNodes = Array.from(
+      root.querySelectorAll(
+        "[data-article-hero-copy-region='meta'] p, [data-article-hero-copy-region='meta'] span, header p, header span, p, span"
+      )
+    ).slice(0, 30);
+    for (const node of metaNodes) {
+      if (node.closest("a") || isInsideNoise(node)) continue;
+      if (node.children.length > 1) continue;
+      const txt = cleanText(node.textContent || "");
+      if (txt.length >= 6 && txt.length <= 40 && DATE_ONLY_REGEX.test(txt)) {
+        publishedAt = txt.replace(/^(?:published|posted|updated)(?:\\s+on)?[:\\s]+/i, "").trim();
+        break;
+      }
+    }
   }
 
   function isFigureCaptionText(txt) {
@@ -159,6 +361,10 @@ export const EXTRACT_DOM_SCRIPT = `(() => {
     let cur = best.parentElement;
     for (let depth = 0; depth < 6 && cur && cur !== root && cur !== document.body; depth++) {
       if (isNoiseContainer(cur)) break;
+      if (window.getComputedStyle(cur).display === "contents") {
+        cur = cur.parentElement;
+        continue;
+      }
       const rect = cur.getBoundingClientRect();
       if (rect.height > 1150 || rect.width > 1420) break;
       if (countProseParagraphs(cur) > 0) break;
@@ -309,7 +515,7 @@ export const EXTRACT_DOM_SCRIPT = `(() => {
   function extractReadableText(el) {
     const clone = el.cloneNode(true);
     const junk = clone.querySelectorAll(
-      "sup, button, svg, script, style, [aria-hidden='true'], .sr-only"
+      "sup, button, svg, script, style, [aria-hidden='true'], .sr-only, .visually-hidden, .katex-mathml, .MathJax_Preview, mjx-assistive-mml, annotation"
     );
     for (const n of Array.from(junk)) n.remove();
     return cleanText(clone.textContent || "");
@@ -361,6 +567,26 @@ export const EXTRACT_DOM_SCRIPT = `(() => {
       return;
     }
 
+    if (tag === "pre") {
+      const rawCode = (node.textContent || "").replace(/\\r\\n/g, "\\n").trim();
+      if (rawCode.length >= 10) {
+        const clipped =
+          rawCode.length > 4000
+            ? rawCode.slice(0, 4000) + "\\n// … (truncated)"
+            : rawCode;
+        const key = "C:" + clipped.slice(0, 200);
+        if (!seenTexts.has(key)) {
+          seenTexts.add(key);
+          items.push({
+            kind: "block",
+            blockType: "code",
+            text: clipped,
+          });
+        }
+      }
+      return;
+    }
+
     if (tag === "blockquote") {
       const text = extractReadableText(node);
       if (text.length >= 12 && !seenTexts.has("P:" + text)) {
@@ -381,11 +607,18 @@ export const EXTRACT_DOM_SCRIPT = `(() => {
       }
       const text = extractReadableText(node);
       if (text.length < 15) return;
+      if (node.closest("a") && text.length < 140) return;
 
       if (!byline && items.length <= 3 && /^by\\s+[A-Z]/i.test(text) && text.length < 180) {
         byline = text;
       }
-      if (/^(published|updated|share|copy link|read more)$/i.test(text)) return;
+      if (
+        /^(published|updated|share|copy link|read more)$/i.test(text) ||
+        (items.length <= 3 &&
+          (DATE_ONLY_REGEX.test(text) || /^\\d+\\s*min(?:ute)?s?\\s*read$/i.test(text)))
+      ) {
+        return;
+      }
 
       if (isFigureCaptionText(text) && items.length > 0 && items[items.length - 1].kind === "visual") {
         const lastVis = items[items.length - 1];
@@ -434,6 +667,42 @@ export const EXTRACT_DOM_SCRIPT = `(() => {
   }
 
   walk(root);
+
+  if (!byline) {
+    const metaAuthor = getMeta([
+      'meta[name="author"]',
+      'meta[property="article:author"]',
+    ]);
+    if (metaAuthor && !/^https?:\\/\\//i.test(metaAuthor)) {
+      byline = metaAuthor;
+    } else {
+      const authorBox = root.querySelector('[data-testid="author-list"]');
+      if (authorBox) {
+        const clone = authorBox.cloneNode(true);
+        for (const h of Array.from(clone.querySelectorAll("h1, h2, h3, h4"))) {
+          h.remove();
+        }
+        const authorTxt = cleanText(clone.textContent || "");
+        if (authorTxt && authorTxt.length <= 140) {
+          byline = authorTxt;
+        }
+      }
+    }
+  }
+
+  // Drop dangling headings at the very end of the article (e.g. empty "Author" / "Keep reading" chrome)
+  const hasNonHeadingContent = items.some(
+    (it) => it.kind === "visual" || (it.kind === "block" && it.blockType !== "heading")
+  );
+  if (hasNonHeadingContent) {
+    while (
+      items.length > 1 &&
+      items[items.length - 1].kind === "block" &&
+      items[items.length - 1].blockType === "heading"
+    ) {
+      items.pop();
+    }
+  }
 
   return {
     title,

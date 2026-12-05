@@ -4,10 +4,34 @@ import {
   HIDE_STICKY_OVERLAYS_SCRIPT,
   SCROLL_PAGE_SCRIPT,
 } from "../../src/lib/extract-scripts";
+import {
+  assertSafePublicHttpUrl,
+  isBlockedTrackerUrl,
+  isSafeSubresourceUrl,
+} from "../../src/lib/url-safety";
 
 interface Env {
   MYBROWSER: BrowserWorker;
   EXTRACTOR_SECRET?: string;
+}
+
+async function constantTimeSecretEquals(
+  provided: string,
+  expected: string
+): Promise<boolean> {
+  const enc = new TextEncoder();
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(provided)),
+    crypto.subtle.digest("SHA-256", enc.encode(expected)),
+  ]);
+  const a = new Uint8Array(hashA);
+  const b = new Uint8Array(hashB);
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
 }
 
 export default {
@@ -20,22 +44,32 @@ export default {
       return Response.json({ error: "Method not allowed" }, { status: 405 });
     }
 
-    if (env.EXTRACTOR_SECRET) {
-      const provided = request.headers.get("x-extractor-secret");
-      if (provided !== env.EXTRACTOR_SECRET) {
-        return Response.json({ error: "Unauthorized" }, { status: 401 });
-      }
+    // Fail closed if EXTRACTOR_SECRET is missing in Worker env
+    if (!env.EXTRACTOR_SECRET) {
+      return Response.json(
+        { error: "Extractor authentication is not configured." },
+        { status: 500 }
+      );
+    }
+
+    const provided = request.headers.get("x-extractor-secret") || "";
+    const authorized = await constantTimeSecretEquals(
+      provided,
+      env.EXTRACTOR_SECRET
+    );
+    if (!authorized) {
+      return Response.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     let targetUrl = "";
     try {
       const body = (await request.json()) as { url?: string };
-      targetUrl = (body.url || "").trim();
-      if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
-        return Response.json({ error: "Invalid url" }, { status: 400 });
-      }
-    } catch {
-      return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+      targetUrl = assertSafePublicHttpUrl(body.url || "").toString();
+    } catch (err) {
+      return Response.json(
+        { error: err instanceof Error ? err.message : "Invalid url" },
+        { status: 400 }
+      );
     }
 
     const browser = await launch(env.MYBROWSER);
@@ -49,12 +83,26 @@ export default {
       const page = await context.newPage();
       page.setDefaultTimeout(30000);
 
+      // Block private/internal SSRF hops and noisy analytics/ad trackers so pages settle fast
+      await page.route("**/*", (route) => {
+        const req = route.request();
+        const reqUrl = req.url();
+        if (!isSafeSubresourceUrl(reqUrl) || isBlockedTrackerUrl(reqUrl)) {
+          return route.abort();
+        }
+        const resourceType = req.resourceType();
+        if (resourceType === "media" || resourceType === "websocket") {
+          return route.abort();
+        }
+        return route.continue();
+      });
+
       await page.goto(targetUrl, {
         waitUntil: "domcontentloaded",
         timeout: 30000,
       });
       await page
-        .waitForLoadState("networkidle", { timeout: 9000 })
+        .waitForLoadState("networkidle", { timeout: 4000 })
         .catch(() => {});
 
       await page.evaluate(SCROLL_PAGE_SCRIPT);
@@ -68,7 +116,10 @@ export default {
 
       await page.evaluate(HIDE_STICKY_OVERLAYS_SCRIPT);
 
-      const screenshots: Record<string, string> = {};
+      const screenshots: Record<
+        string,
+        { format: "png" | "jpeg"; data: string }
+      > = {};
       for (const item of raw.items) {
         if (item.kind !== "visual" || typeof item.visualDomId !== "string") {
           continue;
@@ -78,10 +129,20 @@ export default {
             .locator(`[data-reader-visual-id="${item.visualDomId}"]`)
             .first();
           await loc.scrollIntoViewIfNeeded({ timeout: 5000 });
-          await page.waitForTimeout(180);
-          const pngBuf = await loc.screenshot({ animations: "disabled" });
-          screenshots[item.visualDomId] =
-            Buffer.from(pngBuf).toString("base64");
+          await page.waitForTimeout(120);
+          // Use crisp PNG for vector charts/figures, compact JPEG for photographs
+          const isPhoto = item.visualKind === "image";
+          const imgBuf = isPhoto
+            ? await loc.screenshot({
+                type: "jpeg",
+                quality: 88,
+                animations: "disabled",
+              })
+            : await loc.screenshot({ type: "png", animations: "disabled" });
+          screenshots[item.visualDomId] = {
+            format: isPhoto ? "jpeg" : "png",
+            data: Buffer.from(imgBuf).toString("base64"),
+          };
         } catch {
           // Skip visual if screenshot fails
         }

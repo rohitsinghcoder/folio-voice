@@ -9,6 +9,7 @@ import type {
 import {
   articleIdFromUrl,
   getVisualsDir,
+  invalidateArticleMediaCache,
   linkArticleToUser,
   loadArticle,
   normalizeUrl,
@@ -20,6 +21,8 @@ import {
   SCROLL_PAGE_SCRIPT,
 } from "./extract-scripts";
 import { uploadMediaBuffer } from "./media-storage";
+import { isBlockedTrackerUrl, isSafeSubresourceUrl } from "./url-safety";
+import { assertSafePublicUrlWithDns } from "./url-safety-server";
 
 interface RawItem {
   kind: "block" | "visual";
@@ -43,9 +46,14 @@ interface RawPageExtraction {
   items: RawItem[];
 }
 
+interface CapturedScreenshot {
+  buffer: Buffer;
+  format: "png" | "jpeg";
+}
+
 interface CapturedPageResult {
   raw: RawPageExtraction;
-  screenshots: Record<string, Buffer>;
+  screenshots: Record<string, CapturedScreenshot>;
 }
 
 const VISUAL_CUE_REGEX =
@@ -53,7 +61,7 @@ const VISUAL_CUE_REGEX =
 
 const FIGURE_NUM_REGEX = /\b(?:figure|fig\.)\s*(\d+)\b/i;
 
-function buildSections(blocks: ArticleBlock[]): ArticleSection[] {
+export function buildSections(blocks: ArticleBlock[]): ArticleSection[] {
   if (blocks.length === 0) return [];
 
   const sections: ArticleSection[] = [];
@@ -68,7 +76,10 @@ function buildSections(blocks: ArticleBlock[]): ArticleSection[] {
     for (const b of currentBlocks) {
       b.sectionIndex = sectionIndex;
     }
-    const text = currentBlocks.map((b) => b.text).join("\n\n");
+    const text = currentBlocks
+      .filter((b) => b.type !== "code")
+      .map((b) => b.text)
+      .join("\n\n");
     sections.push({
       index: sectionIndex,
       title: currentTitle,
@@ -85,17 +96,19 @@ function buildSections(blocks: ArticleBlock[]): ArticleSection[] {
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
     const isFirstSection = sections.length === 0;
-    const softMaxChars = isFirstSection ? 2200 : 3600;
-    const hardMaxChars = isFirstSection ? 2800 : 4400;
+    // Keep Chapter 1 compact (~1,150-1,500 chars) so cold time-to-first-audio is ~2x faster!
+    const softMaxChars = isFirstSection ? 1150 : 3600;
+    const hardMaxChars = isFirstSection ? 1500 : 4400;
 
+    const spokenLen = b.type === "code" ? 0 : b.text.length;
     const isMajorHeading = b.type === "heading" && (b.level ?? 2) <= 2 && i > 0;
     const isSubHeading = b.type === "heading" && (b.level ?? 3) === 3 && i > 0;
 
     if (
       currentBlocks.length > 0 &&
-      ((isMajorHeading && currentChars >= 600) ||
+      ((isMajorHeading && currentChars >= (isFirstSection ? 400 : 600)) ||
         (isSubHeading && currentChars >= softMaxChars * 0.75) ||
-        currentChars + b.text.length > hardMaxChars ||
+        (spokenLen > 0 && currentChars + spokenLen > hardMaxChars) ||
         (currentChars >= softMaxChars && b.type === "paragraph"))
     ) {
       flush();
@@ -106,7 +119,10 @@ function buildSections(blocks: ArticleBlock[]): ArticleSection[] {
           sections[sections.length - 1]?.title.replace(/\s*\(Part \d+\)$/, "") ||
           `Section ${sections.length + 1}`;
         const partCount =
-          sections.filter((s) => s.title.startsWith(prevBase)).length + 1;
+          sections.filter(
+            (s) =>
+              s.title === prevBase || s.title.startsWith(`${prevBase} (Part `)
+          ).length + 1;
         currentTitle = `${prevBase} (Part ${partCount})`;
       }
     } else if (currentBlocks.length === 0 && b.type === "heading") {
@@ -114,7 +130,9 @@ function buildSections(blocks: ArticleBlock[]): ArticleSection[] {
     }
 
     currentBlocks.push(b);
-    currentChars += b.text.length + 2;
+    if (spokenLen > 0) {
+      currentChars += spokenLen + 2;
+    }
   }
 
   flush();
@@ -184,10 +202,32 @@ function bindVisualsToBlocks(blocks: ArticleBlock[], visuals: ArticleVisual[]) {
   }
 }
 
+async function runWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+  const runners = Array.from(
+    { length: Math.min(limit, items.length) },
+    async () => {
+      while (nextIdx < items.length) {
+        const cur = nextIdx++;
+        results[cur] = await worker(items[cur], cur);
+      }
+    }
+  );
+  await Promise.all(runners);
+  return results;
+}
+
 /**
  * Cloud extraction via Cloudflare Browser Rendering Worker (used on Vercel / serverless).
  */
-async function captureViaCloudflareWorker(url: string): Promise<CapturedPageResult> {
+async function captureViaCloudflareWorker(
+  url: string
+): Promise<CapturedPageResult> {
   const workerUrl = process.env.EXTRACTOR_WORKER_URL!;
   const secret = process.env.EXTRACTOR_SECRET || "";
 
@@ -198,11 +238,15 @@ async function captureViaCloudflareWorker(url: string): Promise<CapturedPageResu
       ...(secret ? { "x-extractor-secret": secret } : {}),
     },
     body: JSON.stringify({ url }),
+    signal: AbortSignal.timeout(90_000),
   });
 
   const data = (await res.json()) as {
     raw?: RawPageExtraction;
-    screenshots?: Record<string, string>;
+    screenshots?: Record<
+      string,
+      string | { format?: "png" | "jpeg"; data: string }
+    >;
     error?: string;
   };
 
@@ -212,9 +256,19 @@ async function captureViaCloudflareWorker(url: string): Promise<CapturedPageResu
     );
   }
 
-  const screenshots: Record<string, Buffer> = {};
-  for (const [domId, b64] of Object.entries(data.screenshots || {})) {
-    screenshots[domId] = Buffer.from(b64, "base64");
+  const screenshots: Record<string, CapturedScreenshot> = {};
+  for (const [domId, entry] of Object.entries(data.screenshots || {})) {
+    if (typeof entry === "string") {
+      screenshots[domId] = {
+        format: "png",
+        buffer: Buffer.from(entry, "base64"),
+      };
+    } else if (entry && typeof entry.data === "string") {
+      screenshots[domId] = {
+        format: entry.format === "jpeg" ? "jpeg" : "png",
+        buffer: Buffer.from(entry.data, "base64"),
+      };
+    }
   }
 
   return { raw: data.raw, screenshots };
@@ -223,7 +277,9 @@ async function captureViaCloudflareWorker(url: string): Promise<CapturedPageResu
 /**
  * Local Playwright Chromium extraction (used automatically in local dev if no Worker URL is set).
  */
-async function captureViaLocalPlaywright(url: string): Promise<CapturedPageResult> {
+async function captureViaLocalPlaywright(
+  url: string
+): Promise<CapturedPageResult> {
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({
     headless: true,
@@ -241,16 +297,30 @@ async function captureViaLocalPlaywright(url: string): Promise<CapturedPageResul
     const page = await context.newPage();
     page.setDefaultTimeout(35000);
 
+    // Block SSRF redirects/subrequests to private IPs plus noisy ads/analytics trackers
+    await page.route("**/*", (route) => {
+      const req = route.request();
+      const reqUrl = req.url();
+      if (!isSafeSubresourceUrl(reqUrl) || isBlockedTrackerUrl(reqUrl)) {
+        return route.abort();
+      }
+      const resourceType = req.resourceType();
+      if (resourceType === "media" || resourceType === "websocket") {
+        return route.abort();
+      }
+      return route.continue();
+    });
+
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 35000 });
     await page
-      .waitForLoadState("networkidle", { timeout: 10000 })
+      .waitForLoadState("networkidle", { timeout: 4000 })
       .catch(() => {});
 
     await page.evaluate(SCROLL_PAGE_SCRIPT);
     const raw = (await page.evaluate(EXTRACT_DOM_SCRIPT)) as RawPageExtraction;
     await page.evaluate(HIDE_STICKY_OVERLAYS_SCRIPT);
 
-    const screenshots: Record<string, Buffer> = {};
+    const screenshots: Record<string, CapturedScreenshot> = {};
     for (const item of raw.items) {
       if (item.kind !== "visual" || !item.visualDomId) continue;
       try {
@@ -258,9 +328,19 @@ async function captureViaLocalPlaywright(url: string): Promise<CapturedPageResul
           .locator(`[data-reader-visual-id="${item.visualDomId}"]`)
           .first();
         await locator.scrollIntoViewIfNeeded({ timeout: 5000 });
-        await page.waitForTimeout(200);
-        const buf = await locator.screenshot({ animations: "disabled" });
-        screenshots[item.visualDomId] = Buffer.from(buf);
+        await page.waitForTimeout(120);
+        const isPhoto = item.visualKind === "image";
+        const buf = isPhoto
+          ? await locator.screenshot({
+              type: "jpeg",
+              quality: 88,
+              animations: "disabled",
+            })
+          : await locator.screenshot({ type: "png", animations: "disabled" });
+        screenshots[item.visualDomId] = {
+          format: isPhoto ? "jpeg" : "png",
+          buffer: Buffer.from(buf),
+        };
       } catch (err) {
         console.warn(
           `[extractor] Skipping visual ${item.visualDomId}:`,
@@ -277,14 +357,22 @@ async function captureViaLocalPlaywright(url: string): Promise<CapturedPageResul
 
 export async function extractArticleFromUrl(
   rawUrl: string,
-  options?: { forceRefresh?: boolean; userId?: string }
+  options?: { forceRefresh?: boolean; userId?: string; skipDnsCheck?: boolean }
 ): Promise<ExtractedArticle> {
   const url = normalizeUrl(rawUrl);
+  if (!options?.skipDnsCheck) {
+    await assertSafePublicUrlWithDns(url);
+  }
   const articleId = articleIdFromUrl(url);
 
   if (!options?.forceRefresh) {
     const cached = await loadArticle(articleId);
-    if (cached && cached.blocks.length > 0) {
+    if (
+      cached &&
+      cached.blocks.length > 0 &&
+      (cached.blocks.some((b) => b.type !== "heading") ||
+        cached.visuals.length > 0)
+    ) {
       await linkArticleToUser(articleId, options?.userId);
       return cached;
     }
@@ -312,7 +400,14 @@ export async function extractArticleFromUrl(
 
   const { raw, screenshots } = captured;
   const blocks: ArticleBlock[] = [];
-  const visuals: ArticleVisual[] = [];
+
+  interface PendingVisual {
+    visualIdx: number;
+    item: RawItem;
+    screenshot: CapturedScreenshot;
+    anchorBlockIndex: number;
+  }
+  const pendingVisuals: PendingVisual[] = [];
 
   for (const item of raw.items) {
     if (item.kind === "block" && item.text && item.blockType) {
@@ -326,11 +421,33 @@ export async function extractArticleFromUrl(
         sectionIndex: 0,
       });
     } else if (item.kind === "visual" && item.visualDomId) {
-      const pngBuffer = screenshots[item.visualDomId];
-      if (!pngBuffer || pngBuffer.length === 0) continue;
+      const shot = screenshots[item.visualDomId];
+      if (!shot || shot.buffer.length === 0) continue;
+      pendingVisuals.push({
+        visualIdx: pendingVisuals.length,
+        item,
+        screenshot: shot,
+        anchorBlockIndex: Math.max(0, blocks.length - 1),
+      });
+    }
+  }
 
-      const visualIdx = visuals.length;
-      const filename = `visual-${visualIdx}.png`;
+  const hasBodyBlock = blocks.some((b) => b.type !== "heading");
+  if (blocks.length === 0 || (!hasBodyBlock && pendingVisuals.length === 0)) {
+    throw new Error(
+      "Could not extract readable article content from this URL. The site may block automated browsers or require login."
+    );
+  }
+
+  // Upload all captured visuals concurrently (max 4 in-flight) instead of serially
+  const visuals: ArticleVisual[] = await runWithConcurrency(
+    pendingVisuals,
+    4,
+    async ({ visualIdx, item, screenshot, anchorBlockIndex }) => {
+      const ext = screenshot.format === "jpeg" ? "jpg" : "png";
+      const contentType =
+        screenshot.format === "jpeg" ? "image/jpeg" : "image/png";
+      const filename = `visual-${visualIdx}.${ext}`;
       const localPath = !process.env.VERCEL
         ? path.join(getVisualsDir(articleId), filename)
         : undefined;
@@ -339,12 +456,11 @@ export async function extractArticleFromUrl(
         cloudKey: `articles/${articleId}/visuals/${filename}`,
         localFilePath: localPath,
         localServeUrl: `/api/articles/${encodeURIComponent(articleId)}/visuals/${encodeURIComponent(filename)}`,
-        buffer: pngBuffer,
-        contentType: "image/png",
+        buffer: screenshot.buffer,
+        contentType,
       });
 
-      const anchorBlockIndex = Math.max(0, blocks.length - 1);
-      visuals.push({
+      return {
         id: `v-${visualIdx}`,
         index: visualIdx,
         kind: item.visualKind || "figure",
@@ -358,15 +474,9 @@ export async function extractArticleFromUrl(
         anchorBlockIndex,
         activeFromBlock: anchorBlockIndex,
         activeToBlock: anchorBlockIndex,
-      });
+      };
     }
-  }
-
-  if (blocks.length === 0) {
-    throw new Error(
-      "Could not extract readable article content from this URL. The site may block automated browsers or require login."
-    );
-  }
+  );
 
   if (
     blocks[0]?.type !== "heading" ||
@@ -393,10 +503,19 @@ export async function extractArticleFromUrl(
   const sections = buildSections(blocks);
 
   const wordCount = blocks.reduce(
-    (sum, b) => sum + b.text.split(/\s+/).filter(Boolean).length,
+    (sum, b) =>
+      sum +
+      (b.type === "code" ? 0 : b.text.split(/\s+/).filter(Boolean).length),
     0
   );
   const domain = new URL(url).hostname.replace(/^www\./, "");
+
+  // When refreshing an existing article, clear stale section_audio rows/blobs
+  // and delete any old visual blobs that are no longer referenced.
+  if (options?.forceRefresh) {
+    const keepVisualUrls = new Set(visuals.map((v) => v.imageUrl));
+    await invalidateArticleMediaCache(articleId, keepVisualUrls);
+  }
 
   const article: ExtractedArticle = {
     id: articleId,

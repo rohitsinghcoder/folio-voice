@@ -12,6 +12,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import type { ArticleBlock, ArticleVisual } from "@/types/article";
+import { downloadMediaFile } from "@/lib/download";
 import { LiveCaptionTeleprompter } from "./LiveCaptionTeleprompter";
 
 interface VisualStageProps {
@@ -32,7 +33,7 @@ interface VisualStageProps {
   isPlaying?: boolean;
 }
 
-export function VisualStage({
+export const VisualStage = React.memo(function VisualStage({
   visuals,
   displayedVisualId,
   syncedVisualId,
@@ -137,14 +138,15 @@ export function VisualStage({
         </button>
       )}
 
-      <a
-        href={visual.imageUrl}
-        download={visual.filename}
-        className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-        title="Download crisp PNG"
+      <button
+        type="button"
+        onClick={() => downloadMediaFile(visual.imageUrl, visual.filename)}
+        className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--ink)] cursor-pointer"
+        title="Download image"
+        aria-label="Download image"
       >
         <Download className="h-3.5 w-3.5" />
-      </a>
+      </button>
 
       <button
         type="button"
@@ -534,4 +536,4 @@ export function VisualStage({
       </div>
     </>
   );
-}
+});

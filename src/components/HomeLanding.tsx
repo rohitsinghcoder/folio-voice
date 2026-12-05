@@ -5,6 +5,7 @@ import { SignInButton } from "@clerk/nextjs";
 import {
   ArrowRight,
   AudioLines,
+  Bookmark,
   BookOpen,
   Columns2,
   Headphones,
@@ -38,6 +39,7 @@ interface HomeLandingProps {
   onUrlInputChange?: (val: string) => void;
   onExtractUrl?: (url: string) => void;
   onSelectArticle?: (id: string) => void;
+  onToggleBookmark?: (id: string) => void;
   isExtracting?: boolean;
 }
 
@@ -50,6 +52,7 @@ export function HomeLanding({
   onUrlInputChange,
   onExtractUrl,
   onSelectArticle,
+  onToggleBookmark,
   isExtracting = false,
 }: HomeLandingProps) {
   const [previewTab, setPreviewTab] = useState<ReaderViewMode>("split");
@@ -199,14 +202,16 @@ export function HomeLanding({
                 library.length > 1 ? "sm:grid-cols-2" : "grid-cols-1"
               }`}
             >
-              {library.slice(0, 4).map((item) => (
-                <button
+              {library.slice(0, 6).map((item) => (
+                <div
                   key={item.id}
-                  type="button"
-                  onClick={() => onSelectArticle(item.id)}
-                  className="group flex items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left shadow-2xs transition hover:border-[var(--accent)] cursor-pointer"
+                  className="group relative flex items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left shadow-2xs transition hover:border-[var(--accent)]"
                 >
-                  <div className="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => onSelectArticle(item.id)}
+                    className="min-w-0 flex-1 text-left cursor-pointer focus:outline-none"
+                  >
                     <div className="flex items-center gap-2 text-[11px] font-mono text-[var(--ink-subtle)]">
                       <span className="truncate text-[var(--accent)] font-semibold">
                         {item.domain}
@@ -223,14 +228,61 @@ export function HomeLanding({
                     <h3 className="mt-1 line-clamp-2 font-serif text-base font-semibold leading-snug text-[var(--ink)] group-hover:text-[var(--accent)] transition-colors">
                       {item.title}
                     </h3>
-                    <div className="mt-1.5 text-[11px] text-[var(--ink-muted)]">
-                      {item.sectionCount} studio chapters · Click to resume
+                    <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[var(--ink-muted)]">
+                      <span>{item.sectionCount} studio chapters</span>
+                      {typeof item.progressPct === "number" &&
+                      item.progressPct > 0 ? (
+                        <>
+                          <span>·</span>
+                          <span className="font-mono text-[10px] text-[var(--accent)]">
+                            {item.progressPct}% read
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span>·</span>
+                          <span>Click to resume</span>
+                        </>
+                      )}
                     </div>
+                  </button>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {onToggleBookmark && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleBookmark(item.id)}
+                        className={`flex h-8 w-8 items-center justify-center rounded-full border transition cursor-pointer ${
+                          item.isBookmarked
+                            ? "border-[var(--accent)]/40 bg-[var(--accent-soft)]/50 text-[var(--accent)]"
+                            : "border-transparent text-[var(--ink-subtle)] hover:border-[var(--border)] hover:text-[var(--ink)]"
+                        }`}
+                        title={
+                          item.isBookmarked ? "Remove bookmark" : "Bookmark"
+                        }
+                        aria-label={
+                          item.isBookmarked
+                            ? `Remove bookmark for ${item.title}`
+                            : `Bookmark ${item.title}`
+                        }
+                      >
+                        <Bookmark
+                          className={`h-3.5 w-3.5 ${
+                            item.isBookmarked ? "fill-current" : ""
+                          }`}
+                        />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onSelectArticle(item.id)}
+                      className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)] transition group-hover:bg-[var(--accent)] group-hover:text-[var(--accent-ink)] cursor-pointer"
+                      aria-label={`Open ${item.title}`}
+                    >
+                      <Play className="h-4 w-4 fill-current ml-0.5" />
+                    </button>
                   </div>
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)] transition group-hover:bg-[var(--accent)] group-hover:text-[var(--accent-ink)]">
-                    <Play className="h-4 w-4 fill-current ml-0.5" />
-                  </div>
-                </button>
+                </div>
               ))}
             </div>
           </section>

@@ -21,18 +21,95 @@ import {
 } from "./voices";
 
 const inFlight = new Map<string, Promise<SectionAudioData>>();
+let _geminiClient: GoogleGenAI | null = null;
 
-function getGeminiClient(): GoogleGenAI {
+export function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error(
       "GEMINI_API_KEY is not configured. Add it to your environment variables."
     );
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { apiVersion: "v1beta" },
-  });
+  if (!_geminiClient) {
+    _geminiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { apiVersion: "v1beta" },
+    });
+  }
+  return _geminiClient;
+}
+
+/**
+ * Shared Gemini 3.8 TTS synthesis helper (used by both article chapters and voice previews).
+ * Sets store: false so narration text/audio isn't retained unnecessarily, and automatically
+ * falls back to Flash-Lite TTS if Flash TTS hits a 429 quota/rate limit.
+ */
+export async function synthesizeSpeechWav(params: {
+  text: string;
+  voice: string;
+  model: GeminiTtsModelId;
+  stylePrompt: string;
+  contextLabel?: string;
+}): Promise<{ wavBuffer: Buffer; effectiveModel: GeminiTtsModelId }> {
+  const { text, voice, model, stylePrompt, contextLabel } = params;
+  const client = getGeminiClient();
+
+  let effectiveModel: GeminiTtsModelId = model;
+  const runTtsCall = (targetModel: GeminiTtsModelId) =>
+    client.interactions.create({
+      model: targetModel,
+      store: false,
+      input: [
+        {
+          type: "user_input",
+          content: [
+            {
+              type: "text",
+              text,
+              annotations: [
+                {
+                  type: "speech_metadata",
+                  style: stylePrompt,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      response_format: { type: "audio" },
+      generation_config: {
+        speech_config: [{ voice }],
+      },
+    } as any);
+
+  let ttsInteraction: any;
+  try {
+    ttsInteraction = await runTtsCall(model);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (
+      model === "gemini-3.8-flash-tts" &&
+      /429|quota|rate limit|resource_exhausted/i.test(msg)
+    ) {
+      console.warn(
+        `[tts] gemini-3.8-flash-tts hit quota cap, falling back to gemini-3.8-flash-lite-tts${contextLabel ? ` (${contextLabel})` : ""}`
+      );
+      effectiveModel = "gemini-3.8-flash-lite-tts";
+      ttsInteraction = await runTtsCall(effectiveModel);
+    } else {
+      throw err;
+    }
+  }
+
+  const outputAudio = ttsInteraction?.output_audio;
+  if (!outputAudio?.data) {
+    throw new Error("Gemini TTS returned no audio data.");
+  }
+
+  return {
+    wavBuffer: Buffer.from(outputAudio.data, "base64"),
+    effectiveModel,
+  };
 }
 
 function getWavDurationSeconds(wavBuffer: Buffer): number {
@@ -68,6 +145,8 @@ function buildSectionNarrationText(
 
   return sectionBlocks
     .map((b) => {
+      // Do not read raw code syntax aloud — keeps narration clean & word sync exact
+      if (b.type === "code") return "";
       const t = b.text.trim();
       if (!t) return "";
       if (b.type === "heading" && !/[.!?]$/.test(t)) {
@@ -87,17 +166,21 @@ async function runTranscribeWordAlignment(
 ): Promise<ReturnType<typeof extractTranscribedWords>> {
   const tmpWavPath = path.join(
     os.tmpdir(),
-    `website-reader-${articleId}-s${sectionIndex}-${Date.now()}.wav`
+    `website-reader-${articleId}-s${sectionIndex}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.wav`
   );
+  let uploadedName: string | undefined;
+
   try {
     fs.writeFileSync(tmpWavPath, wavBuffer);
     const uploaded = await client.files.upload({
       file: tmpWavPath,
       config: { mimeType: "audio/wav" },
     });
+    uploadedName = uploaded.name;
 
     const transcribeRes = await client.interactions.create({
       model: "gemini-3.5-transcribe",
+      store: false,
       input: [
         {
           type: "audio",
@@ -115,11 +198,7 @@ async function runTranscribeWordAlignment(
       },
     } as any);
 
-    const words = extractTranscribedWords(transcribeRes);
-    if (uploaded.name) {
-      client.files.delete({ name: uploaded.name }).catch(() => {});
-    }
-    return words;
+    return extractTranscribedWords(transcribeRes);
   } catch (err) {
     console.warn(
       `[align] Transcribe word alignment skipped for section ${sectionIndex}, using proportional timing fallback:`,
@@ -127,10 +206,35 @@ async function runTranscribeWordAlignment(
     );
     return [];
   } finally {
+    if (uploadedName) {
+      await client.files.delete({ name: uploadedName }).catch(() => {});
+    }
     try {
       if (fs.existsSync(tmpWavPath)) fs.unlinkSync(tmpWavPath);
     } catch {}
   }
+}
+
+export function makeInFlightKey(
+  articleId: string,
+  sectionIndex: number,
+  voice: string,
+  model: GeminiTtsModelId,
+  style: NarrationStyleId
+): string {
+  return `${articleId}:${sectionIndex}:${voice}:${model}:${style}`;
+}
+
+export function hasInFlightSectionAudio(
+  articleId: string,
+  sectionIndex: number,
+  voice: string,
+  model: GeminiTtsModelId,
+  style: NarrationStyleId
+): boolean {
+  return inFlight.has(
+    makeInFlightKey(articleId, sectionIndex, voice, model, style)
+  );
 }
 
 async function synthesizeAndAlignSection(
@@ -139,7 +243,9 @@ async function synthesizeAndAlignSection(
   voice: string,
   model: GeminiTtsModelId,
   styleId: NarrationStyleId,
-  enableWordAlignment: boolean
+  enableWordAlignment: boolean,
+  waitForAlignment: boolean,
+  scheduleBackground?: (fn: () => Promise<void>) => void
 ): Promise<SectionAudioData> {
   const section = article.sections[sectionIndex];
   if (!section) {
@@ -152,84 +258,55 @@ async function synthesizeAndAlignSection(
     (b) => b.sectionIndex === sectionIndex
   );
   const narrationText = buildSectionNarrationText(article, sectionIndex);
+  if (!narrationText.trim()) {
+    throw new Error("This section contains no narratable text.");
+  }
+
   const stylePreset =
     NARRATION_STYLES.find((s) => s.id === styleId) ?? NARRATION_STYLES[0];
-
   const client = getGeminiClient();
 
   // 1) Synthesize the ENTIRE cohesive section in one uninterrupted studio take.
-  // Automatically fall back to Flash-Lite TTS if Flash TTS hits the 10 req/day Free Tier cap.
-  let effectiveModel: GeminiTtsModelId = model;
-  const runTtsCall = (targetModel: GeminiTtsModelId) =>
-    client.interactions.create({
-      model: targetModel,
-      input: [
-        {
-          type: "user_input",
-          content: [
-            {
-              type: "text",
-              text: narrationText,
-              annotations: [
-                {
-                  type: "speech_metadata",
-                  style: stylePreset.prompt,
-                },
-              ],
-            },
-          ],
-        },
-      ],
-      response_format: { type: "audio" },
-      generation_config: {
-        speech_config: [{ voice }],
-      },
-    } as any);
-
-  let ttsInteraction: any;
-  try {
-    ttsInteraction = await runTtsCall(model);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (
-      model === "gemini-3.8-flash-tts" &&
-      /429|quota|rate limit|resource_exhausted/i.test(msg)
-    ) {
-      console.warn(
-        `[tts] gemini-3.8-flash-tts hit Free Tier cap, falling back to gemini-3.8-flash-lite-tts for section ${sectionIndex}`
-      );
-      effectiveModel = "gemini-3.8-flash-lite-tts";
-      ttsInteraction = await runTtsCall(effectiveModel);
-    } else {
-      throw err;
-    }
-  }
-
-  const outputAudio = ttsInteraction?.output_audio;
-  if (!outputAudio?.data) {
-    throw new Error("Gemini TTS returned no audio data for this section.");
-  }
-
-  const wavBuffer = Buffer.from(outputAudio.data, "base64");
+  const { wavBuffer, effectiveModel } = await synthesizeSpeechWav({
+    text: narrationText,
+    voice,
+    model,
+    stylePrompt: stylePreset.prompt,
+    contextLabel: `section ${sectionIndex}`,
+  });
   const duration = Number(getWavDurationSeconds(wavBuffer).toFixed(3));
 
-  // 2) Run FFmpeg WAV -> 64kbps M4A (+faststart) compression IN PARALLEL with
-  //    Gemini 3.5 Transcribe word alignment -> 6x smaller mobile audio with 0ms added latency!
-  const [encoded, transcribedWords] = await Promise.all([
-    encodeWavToM4a(wavBuffer),
-    enableWordAlignment
-      ? runTranscribeWordAlignment(client, article.id, sectionIndex, wavBuffer)
-      : Promise.resolve([]),
-  ]);
+  // Always cache under effectiveModel so a 429 Flash-Lite fallback NEVER poisons the Flash TTS cache key!
+  const key = audioCacheKey(sectionIndex, voice, effectiveModel, styleId);
+  const deferAlignment = Boolean(
+    enableWordAlignment && !waitForAlignment && scheduleBackground
+  );
 
-  const key = audioCacheKey(sectionIndex, voice, model, styleId);
+  // 2) Encode WAV -> 64kbps M4A (+faststart).
+  //    If waitForAlignment=true (prefetches), run Gemini Transcribe in parallel;
+  //    if waitForAlignment=false (active cold playback), return fast after FFmpeg
+  //    and upgrade word timings asynchronously via Next.js after().
+  const [encoded, transcribedWords] = deferAlignment
+    ? [await encodeWavToM4a(wavBuffer), []]
+    : await Promise.all([
+        encodeWavToM4a(wavBuffer),
+        enableWordAlignment
+          ? runTranscribeWordAlignment(
+              client,
+              article.id,
+              sectionIndex,
+              wavBuffer
+            )
+          : Promise.resolve([]),
+      ]);
+
   const fileName = `${key}.${encoded.ext}`;
   const localPaths = !process.env.VERCEL
     ? getAudioFilePaths(
         article.id,
         sectionIndex,
         voice,
-        model,
+        effectiveModel,
         styleId,
         encoded.ext
       )
@@ -256,6 +333,7 @@ async function synthesizeAndAlignSection(
     audioUrl,
     duration,
     alignmentSource,
+    ...(deferAlignment ? { alignmentPending: true } : {}),
     blockTimings,
     wordTimings,
   };
@@ -264,12 +342,57 @@ async function synthesizeAndAlignSection(
     articleId: article.id,
     sectionIndex,
     voice,
-    model,
+    model: effectiveModel,
     style: styleId,
     mimeType: encoded.mimeType,
     byteSize: encoded.buffer.length,
-    meta: audioData,
+    meta: {
+      sectionIndex,
+      voice,
+      model: effectiveModel,
+      audioUrl,
+      duration,
+      alignmentSource,
+      blockTimings,
+      wordTimings,
+    },
   });
+
+  // 3) Background millisecond alignment upgrade via Next.js after()
+  if (deferAlignment && scheduleBackground) {
+    scheduleBackground(async () => {
+      const bgWords = await runTranscribeWordAlignment(
+        client,
+        article.id,
+        sectionIndex,
+        wavBuffer
+      );
+      if (bgWords.length === 0) return;
+
+      const upgraded = alignWordsToBlocks(sectionBlocks, bgWords, duration);
+      if (upgraded.alignmentSource !== "gemini-transcribe") return;
+
+      await saveCachedSectionAudio({
+        articleId: article.id,
+        sectionIndex,
+        voice,
+        model: effectiveModel,
+        style: styleId,
+        mimeType: encoded.mimeType,
+        byteSize: encoded.buffer.length,
+        meta: {
+          sectionIndex,
+          voice,
+          model: effectiveModel,
+          audioUrl,
+          duration,
+          alignmentSource: upgraded.alignmentSource,
+          blockTimings: upgraded.blockTimings,
+          wordTimings: upgraded.wordTimings,
+        },
+      });
+    });
+  }
 
   return audioData;
 }
@@ -282,6 +405,9 @@ export async function getOrGenerateSectionAudio(params: {
   style?: NarrationStyleId;
   enableWordAlignment?: boolean;
   forceRegenerate?: boolean;
+  waitForAlignment?: boolean;
+  scheduleBackground?: (fn: () => Promise<void>) => void;
+  skipCacheLookup?: boolean;
 }): Promise<SectionAudioData> {
   const {
     article,
@@ -291,9 +417,12 @@ export async function getOrGenerateSectionAudio(params: {
     style = "editorial",
     enableWordAlignment = true,
     forceRegenerate = false,
+    waitForAlignment = true,
+    scheduleBackground,
+    skipCacheLookup = false,
   } = params;
 
-  if (!forceRegenerate) {
+  if (!forceRegenerate && !skipCacheLookup) {
     const cached = await loadCachedSectionAudio(
       article.id,
       sectionIndex,
@@ -304,7 +433,13 @@ export async function getOrGenerateSectionAudio(params: {
     if (cached) return cached;
   }
 
-  const dedupeKey = `${article.id}:${sectionIndex}:${voice}:${model}:${style}`;
+  const dedupeKey = makeInFlightKey(
+    article.id,
+    sectionIndex,
+    voice,
+    model,
+    style
+  );
   const existing = inFlight.get(dedupeKey);
   if (existing) return existing;
 
@@ -314,7 +449,9 @@ export async function getOrGenerateSectionAudio(params: {
     voice,
     model,
     style,
-    enableWordAlignment
+    enableWordAlignment,
+    waitForAlignment,
+    scheduleBackground
   ).finally(() => {
     inFlight.delete(dedupeKey);
   });

@@ -1,7 +1,14 @@
 import { NextResponse } from "next/server";
 import { checkAndRecordUsage, requireAuthorizedUser } from "@/lib/auth";
-import { listArticles } from "@/lib/cache";
+import {
+  articleIdFromUrl,
+  linkArticleToUser,
+  listArticles,
+  loadArticle,
+  normalizeUrl,
+} from "@/lib/cache";
 import { extractArticleFromUrl } from "@/lib/extractor";
+import { assertSafePublicUrlWithDns } from "@/lib/url-safety-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,12 +38,40 @@ export async function POST(request: Request) {
       url?: string;
       forceRefresh?: boolean;
     };
-    const url = body?.url?.trim();
-    if (!url) {
+    const rawUrl = body?.url?.trim();
+    if (!rawUrl) {
       return NextResponse.json(
         { error: "Please provide a valid URL." },
         { status: 400 }
       );
+    }
+
+    let normalizedUrl: string;
+    try {
+      normalizedUrl = normalizeUrl(rawUrl);
+      await assertSafePublicUrlWithDns(normalizedUrl);
+    } catch (err) {
+      return NextResponse.json(
+        {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Please provide a valid public HTTP(S) URL.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const forceRefresh = Boolean(body.forceRefresh);
+
+    // Check cache BEFORE charging daily extraction quota so re-opening cached URLs is free
+    if (!forceRefresh) {
+      const articleId = articleIdFromUrl(normalizedUrl);
+      const cached = await loadArticle(articleId);
+      if (cached && cached.blocks.length > 0) {
+        await linkArticleToUser(articleId, authResult.user.userId);
+        return NextResponse.json({ article: cached });
+      }
     }
 
     const quota = await checkAndRecordUsage(
@@ -51,9 +86,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const article = await extractArticleFromUrl(url, {
-      forceRefresh: Boolean(body.forceRefresh),
+    const article = await extractArticleFromUrl(normalizedUrl, {
+      forceRefresh,
       userId: authResult.user.userId,
+      skipDnsCheck: true,
     });
 
     return NextResponse.json({ article });

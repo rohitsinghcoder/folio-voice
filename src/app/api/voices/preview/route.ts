@@ -2,13 +2,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { GoogleGenAI } from "@google/genai";
 import { getDb, hasDatabase } from "@/db";
 import { voicePreviews } from "@/db/schema";
 import { encodeWavToM4a } from "@/lib/audio-encode";
-import { requireAuthorizedUser } from "@/lib/auth";
+import { checkAndRecordUsage, requireAuthorizedUser } from "@/lib/auth";
 import { ensureDir } from "@/lib/cache";
 import { isCloudBlobEnabled, uploadMediaBuffer } from "@/lib/media-storage";
+import { synthesizeSpeechWav } from "@/lib/tts";
 import {
   DEFAULT_TTS_MODEL,
   DEFAULT_VOICE,
@@ -24,7 +24,10 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const PREVIEW_DIR = path.join(process.cwd(), "data", "voice-previews");
-const inFlight = new Map<string, Promise<{ url?: string; buffer?: Buffer; mimeType: string }>>();
+const inFlight = new Map<
+  string,
+  Promise<{ url?: string; buffer?: Buffer; mimeType: string }>
+>();
 
 function sanitize(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9_-]/g, "");
@@ -36,74 +39,6 @@ function makeCacheKey(
   styleId: NarrationStyleId
 ): string {
   return `${sanitize(voice)}-${sanitize(model)}-${sanitize(styleId)}`;
-}
-
-async function generatePreviewBuffer(
-  voice: string,
-  model: GeminiTtsModelId,
-  styleId: NarrationStyleId
-): Promise<Buffer> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error("GEMINI_API_KEY is missing in environment variables");
-  }
-
-  const stylePreset =
-    NARRATION_STYLES.find((s) => s.id === styleId) ?? NARRATION_STYLES[0];
-  const sampleLine = `Hi, I'm ${voice}. Ready to narrate your next AI research post.`;
-
-  const client = new GoogleGenAI({
-    apiKey,
-    httpOptions: { apiVersion: "v1beta" },
-  });
-
-  const makeCall = (targetModel: GeminiTtsModelId) =>
-    client.interactions.create({
-      model: targetModel,
-      input: [
-        {
-          type: "user_input",
-          content: [
-            {
-              type: "text",
-              text: sampleLine,
-              annotations: [
-                {
-                  type: "speech_metadata",
-                  style: stylePreset.prompt,
-                },
-              ],
-            },
-          ],
-        },
-      ],
-      response_format: { type: "audio" },
-      generation_config: {
-        speech_config: [{ voice }],
-      },
-    } as any);
-
-  let interaction: any;
-  try {
-    interaction = await makeCall(model);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (
-      model === "gemini-3.8-flash-tts" &&
-      /429|quota|rate limit|resource_exhausted/i.test(msg)
-    ) {
-      interaction = await makeCall("gemini-3.8-flash-lite-tts");
-    } else {
-      throw err;
-    }
-  }
-
-  const outputAudio = interaction?.output_audio;
-  if (!outputAudio?.data) {
-    throw new Error("Gemini TTS returned no preview audio.");
-  }
-
-  return Buffer.from(outputAudio.data, "base64");
 }
 
 export async function GET(request: Request) {
@@ -143,7 +78,6 @@ export async function GET(request: Request) {
             allCachedUrls[anyModelKey] = r.audioUrl;
           }
           if (r.style === validStyle) {
-            // Exact model match takes precedence over cross-model fallback preview
             if (!cachedUrls[r.voice] || r.model === validModel) {
               cachedUrls[r.voice] = r.audioUrl;
             }
@@ -167,7 +101,11 @@ export async function GET(request: Request) {
           cachedVoices.push(v.id);
         }
       }
-      return NextResponse.json({ cachedVoices, cachedUrls: {}, allCachedUrls: {} });
+      return NextResponse.json({
+        cachedVoices,
+        cachedUrls: {},
+        allCachedUrls: {},
+      });
     }
 
     const requestedVoice = searchParams.get("voice") || DEFAULT_VOICE;
@@ -226,20 +164,44 @@ export async function GET(request: Request) {
       }
     }
 
-    // 2) Synthesize + encode to tiny ~25KB M4A + persist to Blob & Neon (deduplicated)
+    // 2) Synthesize + encode to tiny ~25KB M4A + persist to Blob & Neon (deduplicated + quota-guarded)
     let pending = inFlight.get(cacheKey);
     if (!pending) {
+      const quota = await checkAndRecordUsage(
+        authResult.user.userId,
+        "voice_preview",
+        60
+      );
+      if (!quota.allowed) {
+        return NextResponse.json(
+          { error: "Daily voice preview generation limit reached (60/day)." },
+          { status: 429 }
+        );
+      }
+
+      const stylePreset =
+        NARRATION_STYLES.find((s) => s.id === validStyle) ??
+        NARRATION_STYLES[0];
+      const sampleLine = `Hi, I'm ${validVoice.id}. Ready to narrate your next AI research post.`;
+
       pending = (async () => {
-        const wavBuf = await generatePreviewBuffer(
+        const { wavBuffer, effectiveModel } = await synthesizeSpeechWav({
+          text: sampleLine,
+          voice: validVoice.id,
+          model: validModel,
+          stylePrompt: stylePreset.prompt,
+          contextLabel: `preview ${validVoice.id}`,
+        });
+        const encoded = await encodeWavToM4a(wavBuffer);
+        const effectiveCacheKey = makeCacheKey(
           validVoice.id,
-          validModel,
+          effectiveModel,
           validStyle
         );
-        const encoded = await encodeWavToM4a(wavBuf);
 
         if (isCloudBlobEnabled() && hasDatabase()) {
           const url = await uploadMediaBuffer({
-            cloudKey: `voice-previews/${cacheKey}.${encoded.ext}`,
+            cloudKey: `voice-previews/${effectiveCacheKey}.${encoded.ext}`,
             buffer: encoded.buffer,
             contentType: encoded.mimeType,
           });
@@ -247,9 +209,9 @@ export async function GET(request: Request) {
           await db
             .insert(voicePreviews)
             .values({
-              cacheKey,
+              cacheKey: effectiveCacheKey,
               voice: validVoice.id,
-              model: validModel,
+              model: effectiveModel,
               style: validStyle,
               audioUrl: url,
               mimeType: encoded.mimeType,
@@ -263,7 +225,7 @@ export async function GET(request: Request) {
 
         ensureDir(PREVIEW_DIR);
         fs.writeFileSync(
-          path.join(PREVIEW_DIR, `${cacheKey}.${encoded.ext}`),
+          path.join(PREVIEW_DIR, `${effectiveCacheKey}.${encoded.ext}`),
           encoded.buffer
         );
         return { buffer: encoded.buffer, mimeType: encoded.mimeType };

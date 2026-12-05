@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono, Newsreader } from "next/font/google";
+import { PwaRegistrar } from "@/components/PwaRegistrar";
 import { ThemedClerkProvider } from "@/components/ThemedClerkProvider";
 import "./globals.css";
 
@@ -45,6 +46,8 @@ export const viewport: Viewport = {
   ],
 };
 
+const THEME_INIT_SCRIPT = `(function(){try{if(window.localStorage.getItem("folio-theme")==="dark"){document.documentElement.classList.add("dark");}}catch(e){}})();`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -56,7 +59,11 @@ export default function RootLayout({
       className={`${inter.variable} ${newsreader.variable} ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className="font-sans antialiased bg-[var(--bg)] text-[var(--ink)] selection:bg-[var(--accent-soft)] selection:text-[var(--ink)]">
+        <PwaRegistrar />
         <ThemedClerkProvider>{children}</ThemedClerkProvider>
       </body>
     </html>

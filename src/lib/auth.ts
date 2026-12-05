@@ -9,6 +9,16 @@ export interface AuthorizedUser {
   email: string;
 }
 
+interface CachedEmailIdentity {
+  emails: string[];
+  primaryEmail: string;
+  expiresAt: number;
+}
+
+const USER_EMAIL_CACHE_TTL_MS = 5 * 60 * 1000;
+const USER_EMAIL_CACHE_MAX = 500;
+const userEmailCache = new Map<string, CachedEmailIdentity>();
+
 function getAllowedEmails(): Set<string> {
   const raw = process.env.ALLOWED_EMAILS || "";
   return new Set(
@@ -19,42 +29,54 @@ function getAllowedEmails(): Set<string> {
   );
 }
 
-/**
- * Enforces Clerk authentication + ALLOWED_EMAILS allowlist so strangers cannot
- * trigger Playwright extractions or burn Gemini API quota.
- */
-export async function requireAuthorizedUser(): Promise<
-  | { ok: true; user: AuthorizedUser }
-  | { ok: false; response: NextResponse }
-> {
-  // If Clerk isn't configured in a stripped local environment, fail closed in production
-  if (!process.env.CLERK_SECRET_KEY) {
-    if (process.env.NODE_ENV === "production") {
-      return {
-        ok: false,
-        response: NextResponse.json(
-          { error: "Authentication is not configured on this server." },
-          { status: 500 }
-        ),
-      };
+function extractEmailsFromClaims(
+  claims: Record<string, unknown> | null | undefined
+): { emails: string[]; primaryEmail: string } | null {
+  if (!claims) return null;
+  const found: string[] = [];
+
+  for (const key of [
+    "email",
+    "primaryEmail",
+    "primary_email",
+    "primary_email_address",
+    "email_address",
+  ]) {
+    const v = claims[key];
+    if (typeof v === "string" && v.includes("@")) {
+      found.push(v.trim().toLowerCase());
     }
-    return {
-      ok: true,
-      user: { userId: "local-dev", email: "local@dev" },
-    };
   }
 
-  const { userId } = await auth();
-  if (!userId) {
-    return {
-      ok: false,
-      response: NextResponse.json(
-        { error: "Please sign in to access Folio Voice." },
-        { status: 401 }
-      ),
-    };
+  if (Array.isArray(claims.emails)) {
+    for (const item of claims.emails) {
+      if (typeof item === "string" && item.includes("@")) {
+        found.push(item.trim().toLowerCase());
+      }
+    }
   }
 
+  const unique = Array.from(new Set(found));
+  if (unique.length === 0) return null;
+  return { emails: unique, primaryEmail: unique[0] };
+}
+
+async function resolveUserEmails(
+  userId: string,
+  sessionClaims: Record<string, unknown> | null | undefined
+): Promise<{ emails: string[]; primaryEmail: string }> {
+  // 1) Zero-latency path: read directly from verified Clerk session JWT claims if present
+  const fromClaims = extractEmailsFromClaims(sessionClaims);
+  if (fromClaims) return fromClaims;
+
+  // 2) Short-lived in-memory cache avoids hitting Clerk Backend API on every 6s progress ping
+  const now = Date.now();
+  const cached = userEmailCache.get(userId);
+  if (cached && cached.expiresAt > now) {
+    return { emails: cached.emails, primaryEmail: cached.primaryEmail };
+  }
+
+  // 3) Fallback: fetch once from Clerk Backend API and cache for 5 minutes
   const user = await currentUser();
   const emails = (user?.emailAddresses || [])
     .map((e) => e.emailAddress.trim().toLowerCase())
@@ -64,26 +86,106 @@ export async function requireAuthorizedUser(): Promise<
     emails[0] ||
     "";
 
-  const allowed = getAllowedEmails();
-  if (allowed.size > 0) {
-    const isAllowed = emails.some((e) => allowed.has(e));
-    if (!isAllowed) {
+  if (userEmailCache.size >= USER_EMAIL_CACHE_MAX) {
+    const oldestKey = userEmailCache.keys().next().value;
+    if (oldestKey) userEmailCache.delete(oldestKey);
+  }
+  userEmailCache.set(userId, {
+    emails,
+    primaryEmail,
+    expiresAt: now + USER_EMAIL_CACHE_TTL_MS,
+  });
+
+  return { emails, primaryEmail };
+}
+
+export type ServerAuthResult =
+  | { status: "ok"; user: AuthorizedUser }
+  | { status: "unauthenticated" }
+  | { status: "forbidden"; error: string }
+  | { status: "misconfigured"; error: string };
+
+/**
+ * Shared Clerk + ALLOWED_EMAILS check usable in both Server Components and Route Handlers.
+ */
+export async function getServerAuthorizedUser(): Promise<ServerAuthResult> {
+  if (!process.env.CLERK_SECRET_KEY) {
+    if (process.env.NODE_ENV === "production") {
       return {
-        ok: false,
-        response: NextResponse.json(
-          {
-            error: `Access restricted. ${primaryEmail || "This account"} is not on the invite allowlist.`,
-            code: "EMAIL_NOT_ALLOWED",
-          },
-          { status: 403 }
-        ),
+        status: "misconfigured",
+        error: "Authentication is not configured on this server.",
       };
     }
+    return {
+      status: "ok",
+      user: { userId: "local-dev", email: "local@dev" },
+    };
+  }
+
+  const { userId, sessionClaims } = await auth();
+  if (!userId) {
+    return { status: "unauthenticated" };
+  }
+
+  const allowed = getAllowedEmails();
+  const claimsObj = (sessionClaims ?? null) as Record<string, unknown> | null;
+
+  if (allowed.size === 0) {
+    const fromClaims = extractEmailsFromClaims(claimsObj);
+    return {
+      status: "ok",
+      user: { userId, email: fromClaims?.primaryEmail || "" },
+    };
+  }
+
+  const { emails, primaryEmail } = await resolveUserEmails(userId, claimsObj);
+  const isAllowed = emails.some((e) => allowed.has(e));
+  if (!isAllowed) {
+    return {
+      status: "forbidden",
+      error: `Access restricted. ${primaryEmail || "This account"} is not on the invite allowlist.`,
+    };
   }
 
   return {
-    ok: true,
+    status: "ok",
     user: { userId, email: primaryEmail },
+  };
+}
+
+/**
+ * Enforces Clerk authentication + ALLOWED_EMAILS allowlist so strangers cannot
+ * trigger Playwright extractions or burn Gemini API quota.
+ */
+export async function requireAuthorizedUser(): Promise<
+  | { ok: true; user: AuthorizedUser }
+  | { ok: false; response: NextResponse }
+> {
+  const result = await getServerAuthorizedUser();
+  if (result.status === "ok") {
+    return { ok: true, user: result.user };
+  }
+  if (result.status === "misconfigured") {
+    return {
+      ok: false,
+      response: NextResponse.json({ error: result.error }, { status: 500 }),
+    };
+  }
+  if (result.status === "unauthenticated") {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: "Please sign in to access Folio Voice." },
+        { status: 401 }
+      ),
+    };
+  }
+  return {
+    ok: false,
+    response: NextResponse.json(
+      { error: result.error, code: "EMAIL_NOT_ALLOWED" },
+      { status: 403 }
+    ),
   };
 }
 
