@@ -72,8 +72,9 @@ export default {
       );
     }
 
-    const browser = await launch(env.MYBROWSER);
+    let browser: Awaited<ReturnType<typeof launch>> | null = null;
     try {
+      browser = await launch(env.MYBROWSER);
       const context = await browser.newContext({
         viewport: { width: 1440, height: 960 },
         deviceScaleFactor: 2,
@@ -120,31 +121,40 @@ export default {
         string,
         { format: "png" | "jpeg"; data: string }
       > = {};
+      const screenshotBudgetDeadline = Date.now() + 28_000;
       for (const item of raw.items) {
         if (item.kind !== "visual" || typeof item.visualDomId !== "string") {
           continue;
+        }
+        if (Date.now() > screenshotBudgetDeadline) {
+          break;
         }
         try {
           const loc = page
             .locator(`[data-reader-visual-id="${item.visualDomId}"]`)
             .first();
-          await loc.scrollIntoViewIfNeeded({ timeout: 5000 });
-          await page.waitForTimeout(120);
-          // Use crisp PNG for vector charts/figures, compact JPEG for photographs
-          const isPhoto = item.visualKind === "image";
-          const imgBuf = isPhoto
+          await loc.scrollIntoViewIfNeeded({ timeout: 4000 });
+          await page.waitForTimeout(100);
+          // Use crisp PNG for vector charts, compact JPEG for photos/figures
+          const isChart = item.visualKind === "chart";
+          const imgBuf = isChart
             ? await loc.screenshot({
+                type: "png",
+                animations: "disabled",
+                timeout: 8000,
+              })
+            : await loc.screenshot({
                 type: "jpeg",
                 quality: 88,
                 animations: "disabled",
-              })
-            : await loc.screenshot({ type: "png", animations: "disabled" });
+                timeout: 8000,
+              });
           screenshots[item.visualDomId] = {
-            format: isPhoto ? "jpeg" : "png",
+            format: isChart ? "png" : "jpeg",
             data: Buffer.from(imgBuf).toString("base64"),
           };
         } catch {
-          // Skip visual if screenshot fails
+          // Skip visual if screenshot fails or times out
         }
       }
 
@@ -158,7 +168,9 @@ export default {
         { status: 500 }
       );
     } finally {
-      await browser.close();
+      if (browser) {
+        await browser.close().catch(() => {});
+      }
     }
   },
 };

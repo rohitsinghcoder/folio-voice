@@ -241,7 +241,8 @@ async function captureViaCloudflareWorker(
     signal: AbortSignal.timeout(90_000),
   });
 
-  const data = (await res.json()) as {
+  const rawBody = await res.text();
+  let data: {
     raw?: RawPageExtraction;
     screenshots?: Record<
       string,
@@ -249,6 +250,13 @@ async function captureViaCloudflareWorker(
     >;
     error?: string;
   };
+  try {
+    data = JSON.parse(rawBody);
+  } catch {
+    throw new Error(
+      `Cloudflare extractor worker returned HTTP ${res.status} (non-JSON response). Please try again in a moment.`
+    );
+  }
 
   if (!res.ok || !data.raw) {
     throw new Error(
@@ -321,24 +329,31 @@ async function captureViaLocalPlaywright(
     await page.evaluate(HIDE_STICKY_OVERLAYS_SCRIPT);
 
     const screenshots: Record<string, CapturedScreenshot> = {};
+    const screenshotBudgetDeadline = Date.now() + 28_000;
     for (const item of raw.items) {
       if (item.kind !== "visual" || !item.visualDomId) continue;
+      if (Date.now() > screenshotBudgetDeadline) break;
       try {
         const locator = page
           .locator(`[data-reader-visual-id="${item.visualDomId}"]`)
           .first();
-        await locator.scrollIntoViewIfNeeded({ timeout: 5000 });
-        await page.waitForTimeout(120);
-        const isPhoto = item.visualKind === "image";
-        const buf = isPhoto
+        await locator.scrollIntoViewIfNeeded({ timeout: 4000 });
+        await page.waitForTimeout(100);
+        const isChart = item.visualKind === "chart";
+        const buf = isChart
           ? await locator.screenshot({
+              type: "png",
+              animations: "disabled",
+              timeout: 8000,
+            })
+          : await locator.screenshot({
               type: "jpeg",
               quality: 88,
               animations: "disabled",
-            })
-          : await locator.screenshot({ type: "png", animations: "disabled" });
+              timeout: 8000,
+            });
         screenshots[item.visualDomId] = {
-          format: isPhoto ? "jpeg" : "png",
+          format: isChart ? "png" : "jpeg",
           buffer: Buffer.from(buf),
         };
       } catch (err) {
