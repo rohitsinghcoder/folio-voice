@@ -432,8 +432,10 @@ export async function extractArticleFromUrl(
     }
   }
 
-  const hasBodyBlock = blocks.some((b) => b.type !== "heading");
-  if (blocks.length === 0 || (!hasBodyBlock && pendingVisuals.length === 0)) {
+  const hasSpokenBlock = blocks.some(
+    (b) => b.type !== "heading" && b.type !== "code"
+  );
+  if (blocks.length === 0 || (!hasSpokenBlock && pendingVisuals.length === 0)) {
     throw new Error(
       "Could not extract readable article content from this URL. The site may block automated browsers or require login."
     );

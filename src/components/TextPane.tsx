@@ -598,7 +598,12 @@ export const TextPane = React.memo(function TextPane({
                   key={block.id}
                   block={block}
                   words={wordsByBlockId.get(block.id) || EMPTY_WORDS}
-                  isByline={block.index === 1 && Boolean(article.byline)}
+                  isByline={
+                    block.index === 1 &&
+                    Boolean(article.byline) &&
+                    block.text.trim().toLowerCase() ===
+                      article.byline!.trim().toLowerCase()
+                  }
                   isActiveBlock={isActiveBlock}
                   isUpcomingBlock={isUpcomingBlock}
                   activeWordIndex={
