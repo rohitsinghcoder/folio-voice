@@ -1,0 +1,66 @@
+name: Android launch
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['android/src/main/**', '.github/workflows/launch.yml']
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          gh release download ${RELEASE_TAG:+"$RELEASE_TAG"} --pattern Folio-Voice.apk --pattern SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs Folio-Voice.apk > "$RUNNER_TEMP/certificate.txt"
+          fingerprint=$(jq -r '.[0].target.sha256_cert_fingerprints[0]' public/.well-known/assetlinks.json | tr -d :)
+          grep -Fi "certificate SHA-256 digest: $fingerprint" "$RUNNER_TEMP/certificate.txt"
+      - name: Start Android 17
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sudo chown "$USER" /dev/kvm
+          image="system-images;android-37.0;google_apis_playstore;x86_64"
+          sdkmanager 'emulator' "$image" > "$RUNNER_TEMP/sdk.log" || { tail -c 1000 "$RUNNER_TEMP/sdk.log"; exit 1; }
+          echo no | avdmanager create avd -n folio -k "$image" --device pixel_7 --force
+          nohup emulator -avd folio -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none -camera-front none > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 240 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done' || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell getprop ro.build.version.release
+      - name: Verify actual launcher and sharing
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          package=io.github.rohitsinghcoder.foliovoice
+          adb install -r Folio-Voice.apk
+          adb shell dumpsys package "$package" | grep -E 'version(Name|Code)='
+          adb shell cmd package resolve-activity --brief -a android.intent.action.VIEW -d https://folio-voice-six.vercel.app/
+          adb logcat -c
+          adb shell am start -W -n "$package/.MainActivity" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER
+          sleep 10
+          adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity|mCurrentFocus' | head -8 || true
+          adb shell am start -W -n "$package/.MainActivity" -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT https://www.anthropic.com/conjectures
+          sleep 8
+          adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity|mCurrentFocus' | head -8 || true
+          adb logcat -b crash -d | tail -120
+          adb logcat -d | grep -iE 'FolioVoice|TwaLauncher|TwaProvider|LauncherActivity|ActivityNotFoundException' | tail -60 || true
+          if adb logcat -b crash -d | grep -F "Process: $package,"; then exit 1; fi
