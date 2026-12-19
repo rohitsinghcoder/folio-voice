@@ -1,11 +1,17 @@
 package io.github.rohitsinghcoder.foliovoice;
 
+import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 import static org.junit.Assert.*;
@@ -58,5 +64,17 @@ public final class LauncherTest {
         try (var activity = Robolectric.buildActivity(UnderTest.class, shortcut).create()) {
             assertEquals(BuildConfig.ORIGIN + "/?new=1", activity.get().getLaunchingUrl().toString());
         }
+    }
+
+    @Test public void manageDataActivityIsDeclaredInManifest() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        ComponentName component = new ComponentName(app, ManageDataLauncherActivity.class);
+        ActivityInfo info = app.getPackageManager().getActivityInfo(component, PackageManager.GET_META_DATA);
+        assertFalse(info.exported);
+        assertEquals(BuildConfig.ORIGIN + "/",
+                info.metaData.getString("android.support.customtabs.trusted.MANAGE_SPACE_URL"));
+        ManageDataLauncherActivity.addSiteSettingsShortcut(app, null);
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                app.getPackageManager().getComponentEnabledSetting(component));
     }
 }
