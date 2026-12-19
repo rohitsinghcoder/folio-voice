@@ -89,7 +89,7 @@ export function AudioFocusView({
           <div className="mt-5">
             <div className="text-xs font-mono text-[var(--ink-subtle)]">
               {article.domain} · {article.estimatedMinutes} min listen ·{" "}
-              {currentVoice} ({currentModel})
+              {currentVoice==="Device"?"Device voice":currentVoice+" ("+currentModel+")"}
             </div>
             <h1 className="mt-2 font-serif text-2xl sm:text-3xl font-semibold leading-tight text-[var(--ink)]">
               {article.title}
@@ -154,7 +154,7 @@ export function AudioFocusView({
               Chapters ({article.sections.length})
             </h2>
             <span className="text-xs text-[var(--ink-subtle)]">
-              Uninterrupted studio narration
+              {currentVoice==="Device"?"Device voice":"Saved chapters play continuously"}
             </span>
           </div>
 

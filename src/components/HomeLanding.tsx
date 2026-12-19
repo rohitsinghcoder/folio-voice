@@ -1,664 +1,996 @@
 "use client";
 
-import React, { useState } from "react";
-import { SignInButton } from "@clerk/nextjs";
+import { useState, useEffect, useRef, type ReactNode } from "react";
+import { SignInButton, UserButton } from "@clerk/nextjs";
+import { get, set, setMany, delMany, keys } from "idb-keyval";
 import {
-  ArrowRight,
   AudioLines,
-  Bookmark,
-  BookOpen,
-  Columns2,
-  Headphones,
-  Image as ImageIcon,
-  Lock,
+  ClipboardPaste,
+  ChevronRight,
+  Library,
+  ArrowRight,
+  FileUp,
+  Text,
+  Link2,
   Moon,
-  Pause,
-  Play,
-  Radio,
-  Smartphone,
-  Sparkles,
   Sun,
-  Volume2,
+  Plus,
+  X,
+  LoaderCircle,
+  FileDown,
+  Headphones,
+  BookOpen,
+  FileText,
+  Globe,
+  Share2,
+  Trash2,
+  Check,
 } from "lucide-react";
-import type { ArticleSummary, ReaderViewMode } from "@/types/article";
+import {
+  asSource,
+  type Notebook,
+  type Source,
+  type Point,
+  sourceLinks,
+  words,
+} from "@/lib/studio";
+import { collectLink, request } from "@/lib/collect";
+import { figures, jpeg } from "@/lib/source-images";
+import type { ArticleSummary } from "@/types/article";
+import { StudioCover } from "./StudioCover";
+import "./studio.css";
 
-const DEMO_URLS = [
-  {
-    label: "Anthropic — Measuring model capabilities for pacing the frontier",
-    url: "https://www.anthropic.com/research/measuring-capabilities-pacing-frontier",
-  },
-];
-
-interface HomeLandingProps {
+interface Props {
   mode: "signed-out" | "signed-in";
   darkMode: boolean;
   onToggleDarkMode: () => void;
-  /** Signed-in props */
+  owner?: string;
   library?: ArticleSummary[];
-  urlInput?: string;
-  onUrlInputChange?: (val: string) => void;
-  onExtractUrl?: (url: string) => void;
+  onRefresh?: () => void;
   onSelectArticle?: (id: string) => void;
-  onToggleBookmark?: (id: string) => void;
-  isExtracting?: boolean;
+  onOpenLibrary?: () => void;
 }
 
-export function HomeLanding({
-  mode,
-  darkMode,
-  onToggleDarkMode,
-  library = [],
-  urlInput = "",
-  onUrlInputChange,
-  onExtractUrl,
-  onSelectArticle,
-  onToggleBookmark,
-  isExtracting = false,
-}: HomeLandingProps) {
-  const [previewTab, setPreviewTab] = useState<ReaderViewMode>("split");
-  const isSignedOut = mode === "signed-out";
-
-  const handleHeroSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!urlInput.trim() || isExtracting || !onExtractUrl) return;
-    onExtractUrl(urlInput.trim());
+function blank(): Notebook {
+  return {
+    id: crypto.randomUUID(),
+    sources: [],
   };
+}
 
+function Sheet({
+  title,
+  close,
+  children,
+}: {
+  title: string;
+  close: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
   return (
-    <div
-      className={`reader-scroll ${
-        isSignedOut ? "h-[100dvh]" : "h-full"
-      } overflow-y-auto bg-[var(--bg)] text-[var(--ink)]`}
-    >
-      {/* Signed-out Top Navigation Bar */}
-      {isSignedOut && (
-        <header className="sticky top-0 z-20 border-b border-[var(--border)] bg-[var(--bg)]/90 backdrop-blur-md pt-[env(safe-area-inset-top)]">
-          <div className="mx-auto flex h-14 sm:h-15 max-w-5xl items-center justify-between px-4 sm:px-6">
-            <div className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] shadow-xs">
-                <AudioLines className="h-4.5 w-4.5" />
-              </div>
-              <div className="leading-tight">
-                <div className="text-sm font-semibold tracking-tight text-[var(--ink)]">
-                  Folio Voice
-                </div>
-                <div className="hidden sm:block text-[10px] font-mono uppercase tracking-wider text-[var(--ink-subtle)]">
-                  Visual Reader
-                </div>
-              </div>
-            </div>
+    <dialog ref={ref} className="fv-sheet" aria-label={title} onCancel={close}>
+      <header className="fv-between">
+        <h2>{title}</h2>
+        <button aria-label="Close" onClick={close}>
+          <X />
+        </button>
+      </header>
+      {children}
+    </dialog>
+  );
+}
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onToggleDarkMode}
-                className="flex h-8.5 w-8.5 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--ink)] cursor-pointer"
-                aria-label="Toggle theme"
-                title={darkMode ? "Switch to light mode" : "Switch to dark mode"}
-              >
-                {darkMode ? (
-                  <Sun className="h-4 w-4" />
-                ) : (
-                  <Moon className="h-4 w-4" />
-                )}
+function download(file: File) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+function Cover() {
+  return (
+    <div className="fv-sample">
+      <StudioCover />
+      <div className="fv-sample-body">
+        <div className="fv-label">How it works</div>
+        <h2>Read with your ears.</h2>
+        <p>
+          Listen to the original article while the text and figures follow
+          along. Use your device voice for free or choose Gemini chapter by
+          chapter.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export function HomeLanding(props: Props) {
+  const signedIn = props.mode === "signed-in";
+  return (
+    <div className="fv reader-scroll">
+      <header className="fv-head">
+        <div className="fv-width fv-between">
+          <div className="fv-logo">
+            <span>
+              <AudioLines />
+            </span>
+            Folio Voice
+          </div>
+          <nav className="fv-row">
+            {signedIn && (
+              <button onClick={props.onOpenLibrary}>
+                <Library /> Library
               </button>
-
+            )}
+            <button aria-label="Toggle theme" onClick={props.onToggleDarkMode}>
+              {props.darkMode ? <Sun /> : <Moon />}
+            </button>
+            {signedIn ? (
+              props.owner !== "local-dev" && <UserButton />
+            ) : (
               <SignInButton mode="modal">
-                <button
-                  type="button"
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-ink)] shadow-xs transition hover:bg-[var(--accent-hover)] cursor-pointer"
-                >
-                  <Lock className="h-3.5 w-3.5" />
-                  <span>Sign in</span>
-                </button>
+                <button>Sign in</button>
               </SignInButton>
-            </div>
-          </div>
-        </header>
-      )}
-
-      <div className="mx-auto max-w-5xl px-4 sm:px-6 py-8 sm:py-12 pb-16 space-y-10 sm:space-y-12">
-        {/* HERO SECTION */}
-        <section className="mx-auto max-w-3xl text-center">
-          <div className="mx-auto mb-4 inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink-muted)] shadow-2xs">
-            <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>Gemini 3.8 Studio TTS · Live Chart &amp; Word Sync</span>
-          </div>
-
-          <h1 className="font-serif text-3xl sm:text-5xl font-semibold leading-[1.12] tracking-tight text-[var(--ink)]">
-            Listen to long-form research with every chart right beside you.
-          </h1>
-
-          <p className="mx-auto mt-4 max-w-2xl text-sm sm:text-base leading-relaxed text-[var(--ink-muted)]">
-            Paste any article from Anthropic, OpenAI, Substack, or your reading
-            list. Folio Voice captures crisp 2x interactive charts, narrates
-            uninterrupted studio chapters, highlights every spoken word to the
-            millisecond, and syncs seamlessly between laptop and phone.
-          </p>
-
-          {/* Primary Hero CTA */}
-          {isSignedOut ? (
-            <div className="mt-7 flex flex-col items-center gap-2.5">
-              <SignInButton mode="modal">
-                <button
-                  type="button"
-                  className="inline-flex items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-7 py-3 text-sm font-semibold text-[var(--accent-ink)] shadow-sm transition hover:bg-[var(--accent-hover)] active:scale-[0.98] cursor-pointer"
-                >
-                  <Lock className="h-4 w-4" />
-                  <span>Sign in with Google or Email</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              </SignInButton>
-              <p className="text-[11px] text-[var(--ink-subtle)]">
-                Invite-only private preview · Ask Rohit to add your email to the
-                allowlist
-              </p>
-            </div>
-          ) : (
-            <div className="mt-6 mx-auto max-w-xl">
-              {onExtractUrl && onUrlInputChange && (
-                <form
-                  onSubmit={handleHeroSubmit}
-                  className="flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface)] p-1.5 pl-4 shadow-xs focus-within:border-[var(--accent)] focus-within:ring-3 focus-within:ring-[var(--accent-ring)]"
-                >
-                  <BookOpen className="h-4 w-4 shrink-0 text-[var(--ink-subtle)]" />
-                  <input
-                    type="url"
-                    inputMode="url"
-                    enterKeyHint="go"
-                    value={urlInput}
-                    onChange={(e) => onUrlInputChange(e.target.value)}
-                    placeholder="Paste an article URL (Anthropic, OpenAI, Substack…)"
-                    className="w-full min-w-0 bg-transparent px-2 py-1 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:outline-none"
-                    disabled={isExtracting}
-                  />
-                  <button
-                    type="submit"
-                    disabled={isExtracting || !urlInput.trim()}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-ink)] transition hover:bg-[var(--accent-hover)] disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>{isExtracting ? "Importing…" : "Read URL"}</span>
-                  </button>
-                </form>
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* CONTINUE READING SHELF (Signed-in users with saved articles) */}
-        {!isSignedOut && library.length > 0 && onSelectArticle && (
-          <section className="space-y-3">
-            <div className="flex items-center justify-between px-1">
-              <h2 className="font-mono text-[11px] uppercase tracking-wider text-[var(--ink-subtle)]">
-                Continue Reading ({library.length})
-              </h2>
-              <span className="text-xs text-[var(--ink-subtle)]">
-                Synced across desktop &amp; phone
-              </span>
-            </div>
-            <div
-              className={`grid gap-3 ${
-                library.length > 1 ? "sm:grid-cols-2" : "grid-cols-1"
-              }`}
-            >
-              {library.slice(0, 6).map((item) => (
-                <div
-                  key={item.id}
-                  className="group relative flex items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left shadow-2xs transition hover:border-[var(--accent)]"
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelectArticle(item.id)}
-                    className="min-w-0 flex-1 text-left cursor-pointer focus:outline-none"
-                  >
-                    <div className="flex items-center gap-2 text-[11px] font-mono text-[var(--ink-subtle)]">
-                      <span className="truncate text-[var(--accent)] font-semibold">
-                        {item.domain}
-                      </span>
-                      <span>·</span>
-                      <span>{item.estimatedMinutes} min</span>
-                      {item.visualCount > 0 && (
-                        <>
-                          <span>·</span>
-                          <span>{item.visualCount} charts</span>
-                        </>
-                      )}
-                    </div>
-                    <h3 className="mt-1 line-clamp-2 font-serif text-base font-semibold leading-snug text-[var(--ink)] group-hover:text-[var(--accent)] transition-colors">
-                      {item.title}
-                    </h3>
-                    <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[var(--ink-muted)]">
-                      <span>{item.sectionCount} studio chapters</span>
-                      {typeof item.progressPct === "number" &&
-                      item.progressPct > 0 ? (
-                        <>
-                          <span>·</span>
-                          <span className="font-mono text-[10px] text-[var(--accent)]">
-                            {item.progressPct}% read
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <span>·</span>
-                          <span>Click to resume</span>
-                        </>
-                      )}
-                    </div>
-                  </button>
-
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {onToggleBookmark && (
-                      <button
-                        type="button"
-                        onClick={() => onToggleBookmark(item.id)}
-                        className={`flex h-8 w-8 items-center justify-center rounded-full border transition cursor-pointer ${
-                          item.isBookmarked
-                            ? "border-[var(--accent)]/40 bg-[var(--accent-soft)]/50 text-[var(--accent)]"
-                            : "border-transparent text-[var(--ink-subtle)] hover:border-[var(--border)] hover:text-[var(--ink)]"
-                        }`}
-                        title={
-                          item.isBookmarked ? "Remove bookmark" : "Bookmark"
-                        }
-                        aria-label={
-                          item.isBookmarked
-                            ? `Remove bookmark for ${item.title}`
-                            : `Bookmark ${item.title}`
-                        }
-                      >
-                        <Bookmark
-                          className={`h-3.5 w-3.5 ${
-                            item.isBookmarked ? "fill-current" : ""
-                          }`}
-                        />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onSelectArticle(item.id)}
-                      className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)] transition group-hover:bg-[var(--accent)] group-hover:text-[var(--accent-ink)] cursor-pointer"
-                      aria-label={`Open ${item.title}`}
-                    >
-                      <Play className="h-4 w-4 fill-current ml-0.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* INTERACTIVE PRODUCT PREVIEW MOCKUP (Shows friends exactly what Folio Voice does!) */}
-        <section className="overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-sm">
-          {/* Preview Window Header */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)]/60 px-4 py-2.5">
-            <div className="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
-              <span className="inline-flex h-2 w-2 rounded-full bg-[var(--accent)] animate-pulse" />
-              <span className="font-mono text-[11px] uppercase tracking-wider">
-                Live Reader Preview
-              </span>
-            </div>
-
-            {/* Interactive Mode Switcher inside the preview */}
-            <div className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] dark:bg-[#1f1f1d] p-0.5">
-              {(
-                [
-                  { id: "split", label: "Split", icon: Columns2 },
-                  { id: "visuals", label: "Visuals", icon: ImageIcon },
-                  { id: "audio", label: "Audio", icon: Headphones },
-                ] as const
-              ).map((t) => {
-                const Icon = t.icon;
-                const active = previewTab === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setPreviewTab(t.id)}
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                      active
-                        ? "bg-[var(--surface)] dark:bg-[#3a3a37] text-[var(--ink)] shadow-2xs"
-                        : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
-                    }`}
-                  >
-                    <Icon className="h-3 w-3" />
-                    <span>{t.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Preview Body */}
-          <div className="p-3.5 sm:p-6">
-            {previewTab === "split" && (
-              <div className="grid grid-cols-1 gap-3.5 sm:gap-4 md:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] items-stretch">
-                {/* Mock Prose Pane */}
-                <div className="min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-4 sm:p-5 space-y-3 text-left">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-mono uppercase tracking-wider text-[var(--ink-subtle)]">
-                    <span>anthropic.com</span>
-                    <span>·</span>
-                    <span>Tap any word to jump</span>
-                  </div>
-                  <div className="relative rounded-xl bg-[var(--block-active-bg)] px-3.5 py-3 ring-1 ring-[var(--accent)]/25 dark:ring-white/[0.08]">
-                    <span className="absolute left-0 top-3 bottom-3 w-[3px] rounded-full bg-[var(--accent)]" />
-                    <p className="font-serif text-[15px] sm:text-[16px] leading-[1.68] text-[var(--ink)]">
-                      Loss misses a lot about what makes models capable. The{" "}
-                      <span className="rounded-[3px] bg-[var(--word-active-bg)] text-[var(--word-active-ink)] shadow-[0_0_0_2px_var(--word-active-bg),0_2px_0_0_var(--accent)]">
-                        arrival
-                      </span>{" "}
-                      of large-scale RL brought large gains in capability, as
-                      measured on metrics like the Epoch Capabilities Index.
-                    </p>
-                  </div>
-                  <p className="px-1 font-serif text-[14px] leading-relaxed text-[var(--ink-muted)]">
-                    As the narrator reaches each figure, the matching chart
-                    automatically glides into view beside the spoken paragraph.
-                  </p>
-                </div>
-
-                {/* Mock Synced Chart Pane */}
-                <div className="min-w-0 flex flex-col justify-between rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-4 text-left">
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 font-medium text-[var(--ink-muted)]">
-                      <Radio className="h-3 w-3 shrink-0 text-[var(--accent)] animate-pulse" />
-                      <span className="truncate">Synced to narrator</span>
-                    </span>
-                    <span className="shrink-0 font-mono text-[10px] text-[var(--ink-subtle)]">
-                      FIG 02 / 04
-                    </span>
-                  </div>
-
-                  {/* Crisp Vector Capability Curve Mockup */}
-                  <div className="my-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
-                    <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-mono text-[var(--ink-subtle)]">
-                      <span className="truncate">Capability Index Over Time</span>
-                      <span className="shrink-0 text-[var(--accent)]">2x Retina</span>
-                    </div>
-                    <svg
-                      viewBox="0 0 260 96"
-                      className="block w-full h-24"
-                      aria-hidden="true"
-                    >
-                      <line
-                        x1="12"
-                        y1="82"
-                        x2="248"
-                        y2="82"
-                        stroke="currentColor"
-                        className="text-[var(--border-strong)]"
-                        strokeWidth="1"
-                      />
-                      <line
-                        x1="12"
-                        y1="52"
-                        x2="248"
-                        y2="52"
-                        stroke="currentColor"
-                        className="text-[var(--border)]"
-                        strokeDasharray="3 3"
-                        strokeWidth="1"
-                      />
-                      <line
-                        x1="12"
-                        y1="22"
-                        x2="248"
-                        y2="22"
-                        stroke="currentColor"
-                        className="text-[var(--border)]"
-                        strokeDasharray="3 3"
-                        strokeWidth="1"
-                      />
-                      <path
-                        d="M 20 76 C 72 68, 128 54, 178 36 C 208 26, 226 19, 242 12"
-                        fill="none"
-                        stroke="currentColor"
-                        className="text-[var(--ink-subtle)]"
-                        strokeWidth="1.5"
-                        strokeDasharray="4 3"
-                      />
-                      <path
-                        d="M 20 78 C 68 70, 124 58, 174 34 C 204 20, 224 14, 242 8"
-                        fill="none"
-                        stroke="var(--accent)"
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                      />
-                      {[
-                        [20, 78],
-                        [74, 67],
-                        [132, 50],
-                        [182, 30],
-                        [218, 16],
-                        [242, 8],
-                      ].map(([cx, cy], idx) => (
-                        <circle
-                          key={idx}
-                          cx={cx}
-                          cy={cy}
-                          r={idx === 5 ? 4 : 3}
-                          fill="var(--accent)"
-                        />
-                      ))}
-                    </svg>
-                  </div>
-
-                  <p className="text-[11px] leading-snug text-[var(--ink-muted)]">
-                    Figure 2 · Frontier capability index plotted alongside
-                    pretraining loss.
-                  </p>
-                </div>
-              </div>
             )}
-
-            {previewTab === "visuals" && (
-              <div className="w-full space-y-3 text-left">
-                <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-4">
-                  <div className="mb-2 flex items-center justify-between text-[11px]">
-                    <span className="font-mono text-[var(--accent)] font-semibold">
-                      VISUALS FOCUS · FIG 02 / 04
-                    </span>
-                    <span className="text-[var(--ink-subtle)]">
-                      Pinch-to-zoom full charts
-                    </span>
-                  </div>
-                  <svg
-                    viewBox="0 0 360 110"
-                    className="w-full h-28"
-                    aria-hidden="true"
-                  >
-                    <line
-                      x1="12"
-                      y1="94"
-                      x2="348"
-                      y2="94"
-                      stroke="currentColor"
-                      className="text-[var(--border-strong)]"
-                      strokeWidth="1"
-                    />
-                    <path
-                      d="M 24 88 C 96 76, 174 58, 252 34 C 294 22, 320 15, 342 9"
-                      fill="none"
-                      stroke="var(--accent)"
-                      strokeWidth="2.75"
-                      strokeLinecap="round"
-                    />
-                    {[
-                      [24, 88],
-                      [100, 72],
-                      [182, 52],
-                      [258, 31],
-                      [306, 19],
-                      [342, 9],
-                    ].map(([cx, cy], idx) => (
-                      <circle
-                        key={idx}
-                        cx={cx}
-                        cy={cy}
-                        r={idx === 5 ? 4.5 : 3.2}
-                        fill="var(--accent)"
-                      />
-                    ))}
-                  </svg>
-                </div>
-                <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] px-4 py-3">
-                  <div className="mb-1 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--ink-subtle)]">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
-                    <span>Speaking now · Auto-scrolling teleprompter</span>
-                  </div>
-                  <p className="font-serif text-sm sm:text-[15px] leading-relaxed text-[var(--ink)]">
-                    The{" "}
-                    <span className="rounded-[3px] bg-[var(--word-active-bg)] text-[var(--word-active-ink)] shadow-[0_0_0_2px_var(--word-active-bg),0_2px_0_0_var(--accent)]">
-                      arrival
-                    </span>{" "}
-                    of large-scale RL brought large gains in capability,
-                    automatically scrolling line-by-line right below the chart.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {previewTab === "audio" && (
-              <div className="w-full rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-5 text-left space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent)]">
-                    <Headphones className="h-3 w-3" />
-                    <span>AUDIO FOCUS · LOCK-SCREEN READY</span>
-                  </span>
-                  <span className="font-mono text-[11px] text-[var(--ink-subtle)]">
-                    1.5x · Aoede
-                  </span>
-                </div>
-                <div className="font-serif text-lg font-semibold text-[var(--ink)]">
-                  Uninterrupted Studio Chapters
-                </div>
-                <div className="space-y-1.5 text-xs">
-                  {[
-                    "01 · Introduction & Pretraining Loss",
-                    "02 · Loss and Capability Trends Over Time",
-                    "03 · Advantages & Drawbacks as a Pacing Metric",
-                  ].map((ch, idx) => (
-                    <div
-                      key={ch}
-                      className={`flex items-center justify-between rounded-xl border px-3 py-2 ${
-                        idx === 1
-                          ? "border-[var(--accent)]/60 bg-[var(--accent-soft)]/40 text-[var(--ink)] font-medium"
-                          : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)]"
-                      }`}
-                    >
-                      <span className="truncate">{ch}</span>
-                      <span className="shrink-0 font-mono text-[10px] text-[var(--accent)]">
-                        {idx === 1 ? "Playing" : "Cached"}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Mini Player Footer Preview */}
-            <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-xs">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)]">
-                  <Pause className="h-3.5 w-3.5 fill-current" />
-                </span>
-                <span className="font-mono text-[10px] font-semibold text-[var(--accent)]">
-                  CH 2/8
-                </span>
-                <span className="truncate text-[var(--ink)] font-medium">
-                  Loss and ECI trends over time
-                </span>
-              </div>
-              <div className="hidden sm:flex items-center gap-2 shrink-0 text-[11px] font-mono text-[var(--ink-subtle)]">
-                <span>1.5x</span>
-                <span>·</span>
-                <span className="text-[var(--ink-muted)]">30 studio voices</span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* HOW IT WORKS — 3 CRISP CARDS */}
-        <section className="space-y-4">
-          <div className="text-center">
-            <h2 className="font-serif text-2xl font-semibold text-[var(--ink)]">
-              Built for deep reading, not robotic screen-readers
-            </h2>
-            <p className="mt-1 text-sm text-[var(--ink-muted)]">
-              Everything stays cached in the cloud so re-listening is instant
-              and zero-cost.
+          </nav>
+        </div>
+      </header>
+      {signedIn ? (
+        <Studio {...props} key={props.owner} />
+      ) : (
+        <main className="fv-width fv-grid fv-hero">
+          <div className="fv-stack">
+            <div className="fv-label">Visual reader</div>
+            <h1>
+              Listen to the story <em>behind the charts.</em>
+            </h1>
+            <p>
+              Paste an article or X thread. Listen to the original words with
+              the figures in view, or share the collected sources as one PDF.
             </p>
+            <SignInButton mode="modal">
+              <button className="fv-btn primary">
+                Sign in to start <ArrowRight />
+              </button>
+            </SignInButton>
+            <small>Private preview · Invited accounts only</small>
           </div>
+          <Cover />
+        </main>
+      )}
+    </div>
+  );
+}
 
-          <div className="grid gap-3.5 sm:grid-cols-3 text-left">
-            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-              <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
-                <ImageIcon className="h-4.5 w-4.5" />
-              </div>
-              <h3 className="text-sm font-semibold text-[var(--ink)]">
-                1. Captures real interactive charts
-              </h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-muted)]">
-                Renders each link in headless Chromium so D3 graphs, SVG loss
-                curves, and figures stay razor-sharp and anchored to the exact
-                paragraph discussing them.
-              </p>
-            </div>
+function Studio({ owner, library = [], onSelectArticle, onRefresh }: Props) {
+  const prefix = "folio-studio:" + owner + ":";
+  const [book, change] = useState<Notebook>({
+    id: "",
+    sources: [],
+  });
+  const [saved, saveList] = useState<
+    { id: string; title: string; status: string }[]
+  >([]);
+  const [url, setUrl] = useState("");
+  const linkInput = useRef<HTMLInputElement>(null);
+  const [copied, setCopied] = useState("");
+  const [more, setMore] = useState(false);
+  const [notes, setNotes] = useState("");
+  const [busy, status] = useState("");
+  const [error, warn] = useState("");
+  const [storageWarning, setStorageWarning] = useState(false);
+  const [share, setShare] = useState<File>();
+  const [dialog, show] = useState<"paste" | "library" | Point | null>(null);
+  const [canShare, setCanShare] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const result = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
+  const { sources } = book;
+  const storageFailed = () => setStorageWarning(true);
 
-            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-              <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
-                <Volume2 className="h-4.5 w-4.5" />
-              </div>
-              <h3 className="text-sm font-semibold text-[var(--ink)]">
-                2. Uninterrupted studio narration
-              </h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-muted)]">
-                Generates full cohesive chapters across 30 Gemini 3.8 studio
-                voices paired with Gemini 3.5 Transcribe so you can tap any word
-                to jump right there.
-              </p>
-            </div>
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      let initial = blank();
+      try {
+        const ids = (await keys<string>()).filter(
+          (k) => typeof k === "string" && k.startsWith(prefix),
+        );
+        const summaries = [];
+        for (const id of ids) {
+          if (cancelled) return;
+          const summaryKey = "summary:" + id;
+          const summary = await get<ReturnType<typeof describe>>(summaryKey);
+          if (summary) {
+            summaries.push(summary);
+            continue;
+          }
+          const b = await get<Notebook>(id);
+          if (b) {
+            summaries.push(describe(b));
+            await set(summaryKey, describe(b)).catch(storageFailed);
+          }
+        }
+        if (!cancelled) saveList(summaries);
+        const newCollection =
+          new URLSearchParams(location.search).get("new") === "1";
+        const current = newCollection ? null : localStorage.getItem(prefix);
+        if (newCollection && !cancelled)
+          history.replaceState(history.state, "", "/");
+        if (current)
+          initial = (await get<Notebook>(prefix + current)) || initial;
+      } catch {
+        storageFailed();
+      }
+      const source = new URLSearchParams(location.search).get("source");
+      if (source) {
+        try {
+          const a = await (
+            await request("/api/articles/" + encodeURIComponent(source))
+          ).json();
+          initial = { ...blank(), sources: [asSource(a.article)] };
+          if (!cancelled) history.replaceState(history.state, "", "/");
+        } catch {
+          if (!cancelled)
+            warn("Couldn’t load the shared link. Try your library.");
+        }
+      }
+      if (!cancelled) {
+        let shared: string | null = null;
+        try {
+          shared = sessionStorage.getItem("folio-incoming-link");
+          if (shared) sessionStorage.removeItem("folio-incoming-link");
+        } catch {}
+        if (shared) {
+          const fresh = blank();
+          change(fresh);
+          setReady(true);
+          void importLink(shared, fresh);
+          return;
+        }
+        change(initial);
+        setReady(true);
+      }
+    }
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [prefix]);
 
-            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-              <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
-                <Smartphone className="h-4.5 w-4.5" />
-              </div>
-              <h3 className="text-sm font-semibold text-[var(--ink)]">
-                3. Desktop ↔ phone couch sync
-              </h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-muted)]">
-                Start an article on your laptop and pick up at the exact second
-                on your phone with Split, Visuals, and Audio modes plus
-                lock-screen media controls.
-              </p>
-            </div>
+  function describe(b: Notebook) {
+    return {
+      id: b.id,
+      title: b.sources.find((s) => s.articleId)?.title || b.sources[0].title,
+      status: b.sources.length + " sources",
+    };
+  }
+  useEffect(() => {
+    if (!ready) return;
+    try {
+      localStorage.setItem(prefix, book.id);
+    } catch {
+      storageFailed();
+    }
+    if (!sources.length) {
+      void delMany([prefix + book.id, "summary:" + prefix + book.id]).catch(
+        storageFailed,
+      );
+      saveList((list) => list.filter((x) => x.id !== book.id));
+      return;
+    }
+    saveList((list) => [
+      describe(book),
+      ...list.filter((x) => x.id !== book.id),
+    ]);
+    void setMany([
+      [prefix + book.id, book],
+      ["summary:" + prefix + book.id, describe(book)],
+    ]).catch(storageFailed);
+  }, [book, prefix, ready, sources]);
+
+  async function run(label: string, task: () => Promise<void>) {
+    if (busy) return;
+    status(label);
+    warn("");
+    try {
+      await task();
+    } catch (e) {
+      warn(e instanceof Error ? e.message : "Try again.");
+    } finally {
+      status("");
+    }
+  }
+  function open(b: Notebook) {
+    change(b);
+    setShare(undefined);
+    setUrl("");
+    setMore(false);
+    warn("");
+    document.querySelector(".fv")?.scrollTo(0, 0);
+  }
+  function revise(changes: Partial<Notebook>) {
+    change({ ...book, ...changes });
+    setShare(undefined);
+    warn("");
+  }
+  function add(s: Source) {
+    if (sources.length >= 6)
+      throw new Error("Start a new collection for more than six sources.");
+    if (s.articleId && sources.some((a) => a.articleId === s.articleId))
+      throw new Error("That link is already here.");
+    if (!s.pages.length)
+      throw new Error("No text or figures found. Try a PDF.");
+    revise({ sources: [...sources, s] });
+    show(null);
+    setNotes("");
+    setUrl("");
+  }
+  function addLink(id?: string) {
+    show(null);
+    if (!id) {
+      void importLink(url, book);
+      return;
+    }
+    void run("Opening article…", async () => {
+      const { article } = await (
+        await request("/api/articles/" + encodeURIComponent(id))
+      ).json();
+      add(asSource(article));
+    });
+  }
+
+  async function importLink(link: string, draft: Notebook) {
+    await run("Looking up the link and author’s replies…", async () => {
+      const collected = await collectLink(link, draft.sources, status);
+      const next = {
+        ...draft,
+        sources: [...draft.sources, ...collected.sources],
+        notices: collected.notices,
+      };
+      change(next);
+      setShare(undefined);
+      setUrl("");
+      onRefresh?.();
+      setMore(false);
+      requestAnimationFrame(() =>
+        result.current?.scrollIntoView({ block: "start" }),
+      );
+    });
+  }
+
+  async function pasteLink() {
+    try {
+      const raw = (await navigator.clipboard.readText()).trim();
+      if (!/https?:\/\//i.test(raw)) throw new Error();
+      await importLink(raw, book);
+    } catch {
+      warn("Paste a link in the field above to continue.");
+      linkInput.current?.focus();
+    }
+  }
+  function pack() {
+    void run("Combining the articles, figures and papers…", async () => {
+      const { exportSources } = await import("@/lib/source-export");
+      const file = await exportSources(sources);
+      setShare(file);
+      const supported = !!navigator.canShare?.({ files: [file] });
+      setCanShare(supported);
+      if (!supported) download(file);
+    });
+  }
+  function copy(linksOnly: boolean) {
+    void run("Copying…", async () => {
+      const value = linksOnly
+        ? sourceLinks(sources).join("\n")
+        : sources
+            .map((s) =>
+              [
+                s.title,
+                s.url,
+                ...s.pages.map((p) =>
+                  [p.link, p.text, p.caption, ...(p.links || [])]
+                    .filter(Boolean)
+                    .join("\n"),
+                ),
+              ]
+                .filter(Boolean)
+                .join("\n\n"),
+            )
+            .join("\n\n");
+      await navigator.clipboard.writeText(value);
+      setCopied(linksOnly ? "Links copied" : "Text copied");
+      setTimeout(() => setCopied(""), 2300);
+    });
+  }
+  const inspect =
+    typeof dialog === "object" && dialog ? sources[dialog.source - 1] : null;
+  const recent = saved.filter((x) => x.id !== book.id);
+  const primary = sources.find((s) => s.articleId);
+  const lastRead = library.find(
+    (a) => (a.playbackTimeSec || 0) > 0 || (a.activeSectionIndex || 0) > 0,
+  );
+  const isPdf = (source: Source) => !!(source.isPdf || source.pdfUrl);
+
+  const photos = Array.from(figures(sources)).filter(
+    ([, ref]) => !isPdf(sources[ref.source - 1]),
+  );
+  const selectedPdf =
+    inspect && isPdf(inspect) && dialog && typeof dialog === "object"
+      ? dialog
+      : null;
+  const disabled = !!busy || !ready;
+  const controls = (
+    <div className="fv-stack">
+      {sources.length < 6 && (
+        <>
+          <form
+            className="fv-input"
+            onSubmit={(e) => {
+              e.preventDefault();
+              addLink();
+            }}
+          >
+            <Link2 />
+            <input
+              inputMode="url"
+              ref={linkInput}
+              enterKeyHint="go"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="Article, X post or PDF link"
+              disabled={disabled}
+              aria-label="Article link"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+            />
+            <button
+              className="fv-btn primary"
+              type={url.trim() ? "submit" : "button"}
+              onClick={url.trim() ? undefined : () => void pasteLink()}
+              disabled={disabled}
+              aria-label={
+                url.trim() ? "Collect sources" : "Paste and collect a link"
+              }
+            >
+              {url.trim() ? <ArrowRight /> : <ClipboardPaste />}
+            </button>
+          </form>
+          <div className="fv-options">
+            <input
+              hidden
+              ref={input}
+              type="file"
+              accept="application/pdf,.pdf,image/png,image/jpeg,image/webp"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f?.type.startsWith("image/"))
+                  void run("Reading image…", async () => {
+                    const url = URL.createObjectURL(f);
+                    try {
+                      add({
+                        title: f.name,
+                        pages: [
+                          {
+                            text: "",
+                            image: await jpeg(url, 1800),
+                            caption: f.name,
+                          },
+                        ],
+                      });
+                    } finally {
+                      URL.revokeObjectURL(url);
+                    }
+                  });
+                else if (f)
+                  void run("Reading PDF pages…", async () =>
+                    add(await (await import("@/lib/pdf-source")).readPdf(f)),
+                  );
+              }}
+            />
+            <button disabled={disabled} onClick={() => input.current?.click()}>
+              <FileUp />
+              PDF or image
+            </button>
+            <button disabled={disabled} onClick={() => show("paste")}>
+              <Text />
+              Text
+            </button>
+            {!!library.length && (
+              <button disabled={disabled} onClick={() => show("library")}>
+                <Library />
+                Saved
+              </button>
+            )}
           </div>
-        </section>
-
-        {/* TRY EXAMPLE ARTICLE (Signed-in empty state or quick demo) */}
-        {!isSignedOut && onExtractUrl && (
-          <section className="text-center pt-1">
-            <div className="mb-2.5 text-[11px] font-mono uppercase tracking-wider text-[var(--ink-subtle)]">
-              Try a featured research essay
-            </div>
-            <div className="flex flex-col items-center gap-2">
-              {DEMO_URLS.map((demo) => (
-                <button
-                  key={demo.url}
-                  type="button"
-                  onClick={() => onExtractUrl(demo.url)}
-                  disabled={isExtracting}
-                  className="inline-flex max-w-full items-center gap-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-5 py-2.5 text-xs sm:text-sm font-medium text-[var(--ink)] shadow-2xs transition hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer disabled:opacity-50"
-                >
-                  <AudioLines className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                  <span className="truncate">{demo.label}</span>
-                  <ArrowRight className="h-4 w-4 shrink-0" />
-                </button>
-              ))}
-            </div>
-          </section>
+        </>
+      )}
+      {!sources.length && (
+        <small>
+          Paste a link or share it to Folio Voice from another app. For X
+          threads, Folio sends the public post ID to FxEmbed.
+        </small>
+      )}
+    </div>
+  );
+  const feedback = (
+    <>
+      {book.notices?.map((message, i) => (
+        <small key={i}>{message}</small>
+      ))}
+      {busy && (
+        <div className="fv-status" role="status">
+          <LoaderCircle className="animate-spin" />
+          {busy}
+        </div>
+      )}
+      {error && (
+        <div className="fv-status fv-error" role="alert">
+          {error}
+        </div>
+      )}
+    </>
+  );
+  return (
+    <div className="fv-width fv-main">
+      <div className="fv-between fv-title">
+        <h1>{sources.length ? "Your sources" : "What are you reading?"}</h1>
+        {!!sources.length && (
+          <button
+            className="fv-btn"
+            disabled={disabled}
+            onClick={() => open(blank())}
+          >
+            <Plus /> New
+          </button>
         )}
       </div>
+      {storageWarning && (
+        <p role="alert">
+          Browser storage unavailable. Download your work before leaving.
+        </p>
+      )}
+      <div className="fv-grid" ref={result}>
+        <section className="fv-panel fv-stack">
+          {primary && (
+            <>
+              <div className="fv-label">Original article</div>
+              <h2>{primary.title}</h2>
+              <button
+                className="fv-btn primary"
+                disabled={disabled}
+                onClick={() => onSelectArticle?.(primary.articleId!)}
+              >
+                <Headphones />
+                Open reader
+              </button>
+            </>
+          )}
+          {!!photos.length && (
+            <div>
+              <div className="fv-between">
+                <small>
+                  {photos.length} {photos.length === 1 ? "image" : "images"} ·
+                  Tap to view or save
+                </small>
+              </div>
+              <div className="fv-gallery fv-strip">
+                {photos.map(([url, ref]) => (
+                  <button
+                    key={ref.source + "-" + ref.page}
+                    onClick={() => show({ ...ref, text: "" })}
+                  >
+                    <img
+                      src={url}
+                      loading="lazy"
+                      alt={
+                        sources[ref.source - 1].pages[ref.page - 1].caption ||
+                        "Source image " + ref.page
+                      }
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {!!sources.length && (
+            <>
+              <div className="fv-stack fv-export">
+                <div className="fv-between">
+                  <b>Save or share</b>
+                </div>
+                {!share ? (
+                  <button
+                    className={"fv-btn" + (primary ? "" : " primary")}
+                    disabled={disabled}
+                    onClick={pack}
+                  >
+                    <FileDown />
+                    Make one PDF
+                  </button>
+                ) : (
+                  <div className="fv-options">
+                    {canShare && (
+                      <button
+                        className="primary"
+                        onClick={() =>
+                          void navigator
+                            .share({ files: [share] })
+                            .catch((e) => {
+                              if (e.name !== "AbortError")
+                                warn(
+                                  "Couldn’t share. Download the PDF instead.",
+                                );
+                            })
+                        }
+                      >
+                        <Share2 />
+                        Share PDF
+                      </button>
+                    )}
+                    <button onClick={() => download(share)}>
+                      <FileDown />
+                      Download · {(share.size / 1048576).toFixed(1)} MB
+                    </button>
+                  </div>
+                )}
+                <small>
+                  Includes text, images, links and papers.{" "}
+                  {share && !canShare
+                    ? "Open the downloaded file in your preferred app."
+                    : "Share with NotebookLM or your favorite AI app."}
+                </small>
+                <div className="fv-options">
+                  {!!sourceLinks(sources).length && (
+                    <button disabled={disabled} onClick={() => copy(true)}>
+                      <Link2 />
+                      Copy links
+                    </button>
+                  )}
+                  <button disabled={disabled} onClick={() => copy(false)}>
+                    <Text />
+                    Copy text
+                  </button>
+                </div>
+                {copied && <small role="status">{copied}</small>}
+              </div>
+            </>
+          )}
+          {feedback}
+          {!sources.length &&
+            (ready ? (
+              controls
+            ) : (
+              <div role="status" className="fv-status">
+                <LoaderCircle className="animate-spin" />
+                Opening your library…
+              </div>
+            ))}
+          <small className="fv-free">
+            <Check />
+            No Gemini requests for import or export
+          </small>
+        </section>
+        {sources.length ? (
+          <section className="fv-panel fv-stack">
+            <div className="fv-between">
+              <h2>Sources</h2>
+              <small>{sources.length} / 6</small>
+            </div>
+            {sources.map((s, i) => {
+              const count = figures([s]).size;
+              return (
+                <div className="fv-row fv-item" key={i}>
+                  {s.articleId ? <Globe /> : <FileText />}
+                  <button
+                    className="fv-name"
+                    onClick={() => show({ source: i + 1, page: 1, text: "" })}
+                  >
+                    <b>{s.title}</b>
+                    <small>
+                      {words(
+                        s.pages.map((p) => p.text).join(" "),
+                      ).toLocaleString()}{" "}
+                      words ·{" "}
+                      {isPdf(s)
+                        ? s.pages.length + " pages"
+                        : count + " " + (count === 1 ? "image" : "images")}
+                    </small>
+                  </button>
+                  {isPdf(s) && (s.file || s.pdfUrl) && (
+                    <button
+                      disabled={disabled}
+                      aria-label="Download original PDF"
+                      onClick={() =>
+                        void run("Getting original PDF…", async () => {
+                          const { originalPdf } = await import(
+                            "@/lib/source-export"
+                          );
+                          download(await originalPdf(s));
+                        })
+                      }
+                    >
+                      <FileDown />
+                    </button>
+                  )}
+                  {s.articleId && (
+                    <button
+                      disabled={disabled}
+                      title="Open reader"
+                      aria-label={"Read " + s.title}
+                      onClick={() => onSelectArticle?.(s.articleId!)}
+                    >
+                      <BookOpen />
+                    </button>
+                  )}
+                  <button
+                    disabled={disabled}
+                    aria-label="Remove source"
+                    onClick={() =>
+                      revise({ sources: sources.filter((_, j) => j !== i) })
+                    }
+                  >
+                    <X />
+                  </button>
+                </div>
+              );
+            })}
+
+            {sources.length < 6 && (
+              <button
+                disabled={disabled}
+                className="fv-btn"
+                onClick={() => setMore(!more)}
+              >
+                {more ? <X /> : <Plus />}
+                {more ? "Close" : "Add another source"}
+              </button>
+            )}
+            {more && controls}
+          </section>
+        ) : lastRead ? (
+          <section className="fv-sample fv-resume">
+            <StudioCover />
+            <div className="fv-sample-body">
+              <div className="fv-label">Continue listening</div>
+              <h2>{lastRead.title}</h2>
+              <small>
+                {lastRead.domain} · Chapter{" "}
+                {(lastRead.activeSectionIndex || 0) + 1} of{" "}
+                {lastRead.sectionCount}
+              </small>
+              <button
+                className="fv-btn primary"
+                disabled={disabled}
+                onClick={() => onSelectArticle?.(lastRead.id)}
+              >
+                <Headphones />
+                Resume reading
+                <ChevronRight />
+              </button>
+            </div>
+          </section>
+        ) : (
+          <Cover />
+        )}
+      </div>
+      {(recent.length > 0 ||
+        library.some((a) => sources.length || a.id !== lastRead?.id)) && (
+        <section className="fv-recent">
+          <h2>Recent reads</h2>
+          {recent.map((b) => (
+            <div className="fv-item fv-row" key={b.id}>
+              <Headphones />
+              <button
+                disabled={disabled}
+                className="fv-name"
+                onClick={() =>
+                  void run("Opening…", async () =>
+                    open((await get<Notebook>(prefix + b.id)) || blank()),
+                  )
+                }
+              >
+                <b>{b.title}</b>
+                <small>{b.status} · This device</small>
+              </button>
+              <button
+                aria-label="Remove collection"
+                disabled={disabled}
+                onClick={() => {
+                  if (confirm("Remove this saved collection from this device?"))
+                    void run("Removing…", async () => {
+                      await delMany([
+                        prefix + b.id,
+                        "summary:" + prefix + b.id,
+                      ]);
+                      saveList((list) => list.filter((x) => x.id !== b.id));
+                    });
+                }}
+              >
+                <Trash2 />
+              </button>
+            </div>
+          ))}
+          {library
+            .filter((a) => sources.length || a.id !== lastRead?.id)
+            .slice(0, 4)
+            .map((a) => (
+              <div key={a.id} className="fv-item fv-row">
+                <BookOpen />
+                <button
+                  className="fv-name"
+                  disabled={disabled}
+                  onClick={() => onSelectArticle?.(a.id)}
+                >
+                  <b>{a.title}</b>
+                  <small>
+                    {a.domain} · {a.estimatedMinutes} min · {a.visualCount}{" "}
+                    figures
+                  </small>
+                </button>
+                <button
+                  disabled={disabled || sources.length >= 6}
+                  onClick={() => addLink(a.id)}
+                  aria-label={"Add " + a.title}
+                >
+                  <Plus />
+                </button>
+              </div>
+            ))}
+        </section>
+      )}
+      {!!sources.length && !storageWarning && (
+        <small className="fv-saved">
+          <Check />
+          Sources saved in this browser
+        </small>
+      )}
+      {dialog === "paste" && (
+        <Sheet title="Paste text" close={() => show(null)}>
+          <textarea
+            placeholder="Article text or your notes"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            maxLength={180000}
+          />
+          <button
+            disabled={!notes.trim()}
+            className="fv-btn primary"
+            onClick={() =>
+              add({
+                title: notes.trim().slice(0, 65),
+                pages: [{ text: notes.trim() }],
+              })
+            }
+          >
+            Add text
+          </button>
+        </Sheet>
+      )}
+      {dialog === "library" && (
+        <Sheet title="Saved articles" close={() => show(null)}>
+          {library.map((a) => (
+            <button
+              className="fv-item fv-name"
+              key={a.id}
+              onClick={() => addLink(a.id)}
+            >
+              {a.title}
+            </button>
+          ))}
+        </Sheet>
+      )}
+      {inspect && typeof dialog === "object" && dialog && (
+        <Sheet title={inspect.title} close={() => show(null)}>
+          {selectedPdf && (
+            <div className="fv-between fv-page-nav">
+              <button
+                disabled={selectedPdf.page <= 1}
+                onClick={() =>
+                  show({ ...selectedPdf, page: selectedPdf.page - 1 })
+                }
+              >
+                ← Previous
+              </button>
+              <b>
+                Page {selectedPdf.page} of {inspect.pages.length}
+              </b>
+              <button
+                disabled={selectedPdf.page >= inspect.pages.length}
+                onClick={() =>
+                  show({ ...selectedPdf, page: selectedPdf.page + 1 })
+                }
+              >
+                Next →
+              </button>
+            </div>
+          )}
+          {inspect.pages.map((p, j) =>
+            selectedPdf && j !== selectedPdf.page - 1 ? null : (
+              <div
+                className="fv-passage"
+                key={j}
+                ref={(el) => {
+                  if (el && j === dialog.page - 1)
+                    requestAnimationFrame(() => {
+                      const sheet = el.closest("dialog");
+                      if (sheet)
+                        sheet.scrollTop = selectedPdf
+                          ? 0
+                          : el.offsetTop -
+                            (sheet.querySelector("header")?.offsetHeight || 0);
+                    });
+                }}
+              >
+                <div className="fv-between">
+                  <b>{selectedPdf ? "Original PDF" : "§" + (j + 1)}</b>
+                  {(p.link || inspect.url) && (
+                    <a
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      href={p.link || inspect.url}
+                    >
+                      {p.link ? "View post" : "Open source"} ↗
+                    </a>
+                  )}
+                </div>
+                {p.image && (
+                  <img
+                    loading="lazy"
+                    src={p.image}
+                    alt={p.caption || "Source figure"}
+                  />
+                )}
+                {!selectedPdf && p.image && (
+                  <div className="fv-between">
+                    <small>{p.caption}</small>
+                    <button
+                      className="fv-btn"
+                      disabled={disabled}
+                      onClick={() =>
+                        void run("Saving image…", async () => {
+                          const data = await jpeg(p.image!, 2400);
+                          download(
+                            new File(
+                              [await (await fetch(data)).blob()],
+                              "Folio-" + dialog.source + "-" + (j + 1) + ".jpg",
+                              { type: "image/jpeg" },
+                            ),
+                          );
+                        })
+                      }
+                    >
+                      <FileDown />
+                      Save
+                    </button>
+                  </div>
+                )}
+                <p>{p.text}</p>
+                {p.links?.map((link) => (
+                  <a
+                    className="fv-outgoing"
+                    href={link}
+                    key={link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {new URL(link).hostname} ↗
+                  </a>
+                ))}
+              </div>
+            ),
+          )}
+        </Sheet>
+      )}
     </div>
   );
 }

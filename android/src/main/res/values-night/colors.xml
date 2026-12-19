@@ -1,0 +1,4 @@
+<resources>
+    <color name="launch">@color/charcoal</color>
+    <bool name="light_bars">false</bool>
+</resources>

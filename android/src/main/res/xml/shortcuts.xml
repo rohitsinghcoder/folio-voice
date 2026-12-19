@@ -1,0 +1,5 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="new" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/new_collection">
+        <intent android:action="io.github.rohitsinghcoder.foliovoice.NEW" android:targetPackage="io.github.rohitsinghcoder.foliovoice" android:targetClass="io.github.rohitsinghcoder.foliovoice.MainActivity"/>
+    </shortcut>
+</shortcuts>

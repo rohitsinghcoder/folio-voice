@@ -107,7 +107,7 @@ export const userPreferences = pgTable("user_preferences", {
   model: text("model").notNull().default("gemini-3.8-flash-tts"),
   style: text("style").notNull().default("editorial"),
   playbackRate: real("playback_rate").notNull().default(1.0),
-  enableWordAlignment: boolean("enable_word_alignment").notNull().default(true),
+  enableWordAlignment: boolean("enable_word_alignment").notNull().default(false),
   autoScroll: boolean("auto_scroll").notNull().default(true),
   theme: text("theme").notNull().default("light"),
   viewMode: text("view_mode").notNull().default("split"),

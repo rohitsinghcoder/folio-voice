@@ -1,6 +1,8 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
 
-export default clerkMiddleware();
+export default process.env.NODE_ENV === "development" && !process.env.CLERK_SECRET_KEY
+  ? () => undefined
+  : clerkMiddleware();
 
 export const config = {
   matcher: [

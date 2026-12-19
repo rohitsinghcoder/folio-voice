@@ -114,6 +114,10 @@ export async function POST(
         model,
         style
       );
+      if (!cached && model === "gemini-3.8-flash-tts") {
+        const fallback = await loadCachedSectionAudio(id,sectionIndex,voice,"gemini-3.8-flash-lite-tts",style);
+        if (fallback) return NextResponse.json({audio:fallback});
+      }
       if (cached) {
         return NextResponse.json({ audio: cached });
       }
@@ -141,7 +145,7 @@ export async function POST(
       voice,
       model,
       style,
-      enableWordAlignment: body.enableWordAlignment !== false,
+      enableWordAlignment: body.enableWordAlignment === true,
       forceRegenerate,
       waitForAlignment: body.waitForAlignment !== false,
       scheduleBackground: (fn) => after(fn),
@@ -153,7 +157,8 @@ export async function POST(
     console.error("[POST /api/articles/[id]/audio] Error:", err);
     const message =
       err instanceof Error ? err.message : "Failed to synthesize audio";
-    const status = /429|quota|rate/i.test(message) ? 429 : 500;
+    const status = /429|quota|rate limit|resource_exhausted/i.test(message) ? 429 : 500;
+    if (status === 429) return NextResponse.json({error:"Gemini speech limit reached. Choose Device voice or play a saved chapter."},{status});
     return NextResponse.json({ error: message }, { status });
   }
 }

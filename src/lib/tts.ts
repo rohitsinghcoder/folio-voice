@@ -33,7 +33,7 @@ export function getGeminiClient(): GoogleGenAI {
   if (!_geminiClient) {
     _geminiClient = new GoogleGenAI({
       apiKey,
-      httpOptions: { apiVersion: "v1beta" },
+      httpOptions: { apiVersion: "v1beta", retryOptions: { attempts: 1 } },
     });
   }
   return _geminiClient;
@@ -179,7 +179,7 @@ async function runTranscribeWordAlignment(
     uploadedName = uploaded.name;
 
     const transcribeRes = await client.interactions.create({
-      model: "gemini-3.5-transcribe",
+      model: process.env.GEMINI_TRANSCRIBE_MODEL || "gemini-transcribe-1",
       store: false,
       input: [
         {

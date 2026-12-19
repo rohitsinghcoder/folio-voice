@@ -557,7 +557,9 @@ export async function loadAllCachedSectionAudio(
   style: string,
   sectionCount: number
 ): Promise<Record<number, SectionAudioData>> {
-  const result: Record<number, SectionAudioData> = {};
+  // Include previously generated Lite fallbacks in the reader's saved count.
+  const result: Record<number, SectionAudioData> = model==="gemini-3.8-flash-tts"?
+    await loadAllCachedSectionAudio(articleId,voice,"gemini-3.8-flash-lite-tts",style,sectionCount):{};
 
   if (hasDatabase()) {
     const db = getDb();
@@ -804,7 +806,7 @@ export async function saveUserPreferences(
     style: prefs.style ?? existing?.style ?? "editorial",
     playbackRate: prefs.playbackRate ?? existing?.playbackRate ?? 1.0,
     enableWordAlignment:
-      prefs.enableWordAlignment ?? existing?.enableWordAlignment ?? true,
+      prefs.enableWordAlignment ?? existing?.enableWordAlignment ?? false,
     autoScroll: prefs.autoScroll ?? existing?.autoScroll ?? true,
     theme: prefs.theme ?? existing?.theme ?? "light",
     viewMode: prefs.viewMode ?? existing?.viewMode ?? "split",

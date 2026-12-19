@@ -1,0 +1,42 @@
+name: Android
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', 'public/.well-known/assetlinks.json', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', 'public/.well-known/assetlinks.json', '.github/workflows/android.yml']
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'build-tools;35.0.0'
+      - name: Test, lint and build Android
+        working-directory: android
+        run: ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease
+      - name: Verify published APK
+        if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'android-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          gh release download "$RELEASE_TAG" --pattern Folio-Voice.apk --pattern SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$signer" verify --print-certs Folio-Voice.apk > "$RUNNER_TEMP/certificate.txt"
+          fingerprint=$(jq -r '.[0].target.sha256_cert_fingerprints[0]' public/.well-known/assetlinks.json | tr -d :)
+          grep -Fi "certificate SHA-256 digest: $fingerprint" "$RUNNER_TEMP/certificate.txt"

@@ -24,9 +24,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Folio Voice — Interactive Visual Article Reader",
+  title: "Folio Voice — Visual reader",
   description:
-    "Turn AI research blogs and long-form web articles into studio-grade narrated experiences with synced charts, figures, and live word-by-word tracking.",
+    "Listen to original articles with synced figures and share sources in one PDF.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,

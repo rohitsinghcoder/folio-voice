@@ -3,7 +3,13 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { SignOutButton, UserButton, useAuth, useUser } from "@clerk/nextjs";
-import { AlertCircle, ArrowLeft, BookOpen, Loader2, ShieldAlert } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  BookOpen,
+  Loader2,
+  ShieldAlert,
+} from "lucide-react";
 import type {
   ArticleSummary,
   ExtractedArticle,
@@ -35,7 +41,35 @@ export interface ReaderWorkspaceProps {
   initialAccessDenied?: string | null;
 }
 
-export function ReaderWorkspace({
+export function ReaderWorkspace(props: ReaderWorkspaceProps) {
+  if (
+    process.env.NODE_ENV === "development" &&
+    !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+  ) {
+    return <Workspace {...props} isAuthLoaded isSignedIn owner="local-dev" />;
+  }
+  return <AuthenticatedWorkspace {...props} />;
+}
+
+function AuthenticatedWorkspace(props: ReaderWorkspaceProps) {
+  const { isLoaded, isSignedIn, userId } = useAuth();
+  const { user } = useUser();
+  return (
+    <Workspace
+      {...props}
+      isAuthLoaded={isLoaded}
+      isSignedIn={Boolean(isSignedIn)}
+      owner={userId || ""}
+      email={user?.primaryEmailAddress?.emailAddress}
+    />
+  );
+}
+
+function Workspace({
+  isAuthLoaded,
+  isSignedIn,
+  owner,
+  email,
   initialLibrary,
   initialPreferences,
   initialArticle = null,
@@ -43,10 +77,13 @@ export function ReaderWorkspace({
   initialSectionAudio,
   initialNotFound = false,
   initialAccessDenied = null,
-}: ReaderWorkspaceProps = {}) {
+}: ReaderWorkspaceProps & {
+  isAuthLoaded: boolean;
+  isSignedIn: boolean;
+  owner: string;
+  email?: string;
+}) {
   const router = useRouter();
-  const { isLoaded: isAuthLoaded, isSignedIn } = useAuth();
-  const { user: clerkUser } = useUser();
   const isAuthenticated = Boolean(isAuthLoaded && isSignedIn);
 
   // Modal & Drawer UI State
@@ -85,7 +122,10 @@ export function ReaderWorkspace({
   const handleCloseLibrary = useCallback(() => setLibraryOpen(false), []);
   const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
   const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
-  const handleZoomVisual = useCallback((idx: number) => setLightboxIndex(idx), []);
+  const handleZoomVisual = useCallback(
+    (idx: number) => setLightboxIndex(idx),
+    [],
+  );
   const handleCloseLightbox = useCallback(() => setLightboxIndex(null), []);
 
   const handleSelectArticle = useCallback(
@@ -100,7 +140,7 @@ export function ReaderWorkspace({
       setLightboxIndex(null);
       router.push(`/read/${encodeURIComponent(id)}`);
     },
-    [lib.article?.id, playback, router]
+    [lib.article?.id, playback, router],
   );
 
   const handleExtractUrl = useCallback(
@@ -119,12 +159,12 @@ export function ReaderWorkspace({
         router.push(`/read/${encodeURIComponent(extracted.id)}`);
       }
     },
-    [lib, playback, router]
+    [lib, playback, router],
   );
 
   const handleRefreshArticle = useCallback(
     (url: string) => handleExtractUrl(url, true),
-    [handleExtractUrl]
+    [handleExtractUrl],
   );
 
   const handleDeleteArticle = useCallback(
@@ -141,7 +181,7 @@ export function ReaderWorkspace({
         }
       }
     },
-    [lib, playback, router]
+    [lib, playback, router],
   );
 
   const handleGoHome = useCallback(() => {
@@ -163,13 +203,20 @@ export function ReaderWorkspace({
       const target = e.target as HTMLElement | null;
       if (
         target &&
-        (target.tagName === "INPUT" ||
+        (target.tagName === "BUTTON" ||
+          target.tagName === "SELECT" ||
+          target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.isContentEditable)
       ) {
         return;
       }
-      if (!lib.article || lightboxIndex !== null || settingsOpen || libraryOpen) {
+      if (
+        !lib.article ||
+        lightboxIndex !== null ||
+        settingsOpen ||
+        libraryOpen
+      ) {
         return;
       }
 
@@ -193,17 +240,10 @@ export function ReaderWorkspace({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    lib.article,
-    lightboxIndex,
-    settingsOpen,
-    libraryOpen,
-    playback,
-    prefs,
-  ]);
+  }, [lib.article, lightboxIndex, settingsOpen, libraryOpen, playback, prefs]);
 
   // Auth & Allowlist Gate Screen
-  if (!isAuthLoaded && !initialLibrary && !initialArticle && !initialAccessDenied) {
+  if (!isAuthLoaded && !initialArticle && !initialAccessDenied) {
     return (
       <div className="flex h-[100dvh] items-center justify-center bg-[var(--bg)] text-[var(--ink)]">
         <div className="flex items-center gap-2.5 text-sm text-[var(--ink-muted)]">
@@ -214,7 +254,7 @@ export function ReaderWorkspace({
     );
   }
 
-  if (isAuthLoaded && !isSignedIn && !initialLibrary && !initialArticle) {
+  if (isAuthLoaded && !isSignedIn) {
     return (
       <HomeLanding
         mode="signed-out"
@@ -241,7 +281,7 @@ export function ReaderWorkspace({
             <UserButton />
             <div className="text-left text-xs min-w-0">
               <div className="truncate font-medium text-[var(--ink)]">
-                {clerkUser?.primaryEmailAddress?.emailAddress || "Signed in"}
+                {email || "Signed in"}
               </div>
               <div className="text-[var(--ink-subtle)]">
                 Not on the invite allowlist
@@ -280,22 +320,32 @@ export function ReaderWorkspace({
         preload="auto"
       />
 
-      <TopBar
-        urlInput={lib.urlInput}
-        onUrlInputChange={lib.setUrlInput}
-        onExtractUrl={handleExtractUrl}
-        isExtracting={lib.isExtracting}
-        viewMode={prefs.viewMode}
-        onViewModeChange={prefs.handleViewModeChange}
-        hasArticle={Boolean(article)}
-        libraryCount={lib.library.length}
-        onOpenLibrary={handleOpenLibrary}
-        onOpenSettings={handleOpenSettings}
-        onGoHome={handleGoHome}
-        darkMode={prefs.darkMode}
-        onToggleDarkMode={prefs.toggleDarkMode}
-        currentVoice={prefs.voice}
-      />
+      {(article || lib.notFound) && (
+        <TopBar
+          urlInput={lib.urlInput}
+          onUrlInputChange={lib.setUrlInput}
+          onExtractUrl={(raw) => {
+            playback.pauseAndFlushProgress();
+            router.push(
+              "/share?url=" +
+                encodeURIComponent(
+                  /^https?:\/\//i.test(raw) ? raw : "https://" + raw,
+                ),
+            );
+          }}
+          isExtracting={lib.isExtracting}
+          viewMode={prefs.viewMode}
+          onViewModeChange={prefs.handleViewModeChange}
+          hasArticle={Boolean(article)}
+          libraryCount={lib.library.length}
+          onOpenLibrary={handleOpenLibrary}
+          onOpenSettings={handleOpenSettings}
+          onGoHome={handleGoHome}
+          darkMode={prefs.darkMode}
+          onToggleDarkMode={prefs.toggleDarkMode}
+          currentVoice={playback.device ? "Device" : prefs.voice}
+        />
+      )}
 
       {lib.errorMsg && (
         <div className="z-20 border-b border-red-500/25 bg-red-500/10 px-4 py-2.5 text-xs text-red-700 dark:text-red-300">
@@ -338,8 +388,8 @@ export function ReaderWorkspace({
               Article not found
             </h2>
             <p className="mt-2 max-w-md text-sm text-[var(--ink-muted)]">
-              This article may have been deleted from your library or the link is
-              invalid.
+              This article may have been deleted from your library or the link
+              is invalid.
             </p>
             <button
               type="button"
@@ -356,12 +406,10 @@ export function ReaderWorkspace({
             darkMode={prefs.darkMode}
             onToggleDarkMode={prefs.toggleDarkMode}
             library={lib.library}
-            urlInput={lib.urlInput}
-            onUrlInputChange={lib.setUrlInput}
-            onExtractUrl={handleExtractUrl}
+            owner={owner}
+            onRefresh={lib.refreshLibrary}
             onSelectArticle={handleSelectArticle}
-            onToggleBookmark={lib.toggleBookmark}
-            isExtracting={lib.isExtracting}
+            onOpenLibrary={handleOpenLibrary}
           />
         ) : (
           <div className="h-full w-full">
@@ -391,7 +439,9 @@ export function ReaderWorkspace({
                     article={article}
                     activeSectionIndex={playback.activeSectionIndex}
                     activeBlockId={playback.activeBlockId}
-                    activeWordIndexInBlock={playback.activeTiming.wordIndexInBlock}
+                    activeWordIndexInBlock={
+                      playback.activeTiming.wordIndexInBlock
+                    }
                     upcomingBlockId={
                       playback.activeTiming.inPauseBeforeNext
                         ? playback.activeTiming.nextBlockId
@@ -470,7 +520,7 @@ export function ReaderWorkspace({
                 isPlaying={playback.isPlaying}
                 sectionAudioMap={playback.sectionAudioMap}
                 generatingSections={playback.generatingSections}
-                currentVoice={prefs.voice}
+                currentVoice={playback.device ? "Device" : prefs.voice}
                 currentModel={prefs.model}
                 onSelectSection={playback.handleSelectSection}
                 onWordClick={playback.handleBlockClick}
@@ -487,13 +537,16 @@ export function ReaderWorkspace({
           currentSectionAudio={playback.currentSectionAudio}
           isPlaying={playback.isPlaying}
           isGeneratingCurrent={playback.isGeneratingCurrent}
-          isPrefetchingNext={playback.isPrefetchingNext}
+          device={playback.device}
+          deviceSupported={playback.deviceSupported}
+          switchVoice={playback.switchVoice}
+          precise={prefs.enableWordAlignment}
           currentTime={playback.displayTime}
           duration={
             playback.duration || playback.currentSectionAudio?.duration || 0
           }
           playbackRate={prefs.playbackRate}
-          currentVoice={prefs.voice}
+          currentVoice={playback.device ? "Device" : prefs.voice}
           statusMessage={lib.statusMessage}
           viewMode={prefs.viewMode}
           onViewModeChange={prefs.handleViewModeChange}

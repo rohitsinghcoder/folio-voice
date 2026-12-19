@@ -37,7 +37,10 @@ interface PlayerDockProps {
   currentSectionAudio: SectionAudioData | null;
   isPlaying: boolean;
   isGeneratingCurrent: boolean;
-  isPrefetchingNext: boolean;
+  device: boolean;
+  deviceSupported: boolean;
+  switchVoice: (device: boolean) => void;
+  precise: boolean;
   currentTime: number;
   duration: number;
   playbackRate: number;
@@ -67,7 +70,10 @@ export function PlayerDock({
   currentSectionAudio,
   isPlaying,
   isGeneratingCurrent,
-  isPrefetchingNext,
+  device,
+  deviceSupported,
+  switchVoice,
+  precise,
   currentTime,
   duration,
   playbackRate,
@@ -127,8 +133,10 @@ export function PlayerDock({
   const handleTouchEnd = (e: React.TouchEvent) => {
     if (!touchStartRef.current) return;
     const t = e.changedTouches[0];
-    const dx = (t?.clientX ?? touchStartRef.current.x) - touchStartRef.current.x;
-    const dy = (t?.clientY ?? touchStartRef.current.y) - touchStartRef.current.y;
+    const dx =
+      (t?.clientX ?? touchStartRef.current.x) - touchStartRef.current.x;
+    const dy =
+      (t?.clientY ?? touchStartRef.current.y) - touchStartRef.current.y;
     touchStartRef.current = null;
     // Require predominantly vertical swipe so diagonal/horizontal swipes never collapse dock
     if (Math.abs(dy) < Math.abs(dx) * 1.25) return;
@@ -204,7 +212,10 @@ export function PlayerDock({
     paintScrubFrame(ratio, nextTime);
   };
 
-  const finishScrub = (e: React.PointerEvent<HTMLDivElement>, commit: boolean) => {
+  const finishScrub = (
+    e: React.PointerEvent<HTMLDivElement>,
+    commit: boolean,
+  ) => {
     if (!isScrubbingRef.current) return;
     e.stopPropagation();
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
@@ -332,6 +343,44 @@ export function PlayerDock({
         />
       </div>
 
+      <div className="mx-auto flex items-center justify-between gap-2 px-3 pt-1.5 md:justify-center md:gap-5">
+        <div
+          className="flex rounded-full bg-[var(--surface-muted)] p-0.5 text-xs"
+          role="group"
+          aria-label="Narration mode"
+        >
+          {[false, true].map(
+            (d) =>
+              (!d || deviceSupported) && (
+                <button
+                  key={String(d)}
+                  aria-pressed={device === d}
+                  disabled={isGeneratingCurrent}
+                  onClick={() => switchVoice(d)}
+                  className={
+                    "min-h-9 cursor-pointer rounded-full px-3 font-semibold " +
+                    (device === d
+                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                      : "text-[var(--ink-muted)]")
+                  }
+                >
+                  {d ? "Device" : "Gemini"}
+                </button>
+              ),
+          )}
+        </div>
+        <span className="text-right text-xs leading-tight text-[var(--ink-muted)]">
+          {device
+            ? "No Gemini requests"
+            : currentSectionAudio
+              ? "Saved audio · free replay"
+              : isGeneratingCurrent
+                ? "Generating chapter…"
+                : precise
+                  ? "Play uses speech + word sync"
+                  : "Play uses speech quota"}
+        </span>
+      </div>
       {/* MOBILE LAYOUT (< md): Slim 2-row studio dock or 1-row mini-bar (swipe down/up or tap chevron) */}
       <div className="md:hidden">
         {minimized ? (
@@ -608,7 +657,7 @@ export function PlayerDock({
                       {formatTime(shownTime)} / {formatTime(duration)}
                     </span>
                     {currentSectionAudio.alignmentSource ===
-                      "gemini-transcribe" ? (
+                    "gemini-transcribe" ? (
                       <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-1.5 py-0.2 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
                         <Sparkles className="h-2.5 w-2.5" />
                         Word-synced
@@ -619,15 +668,9 @@ export function PlayerDock({
                         Syncing words…
                       </span>
                     ) : null}
-                    {isPrefetchingNext && (
-                      <span className="hidden lg:inline-flex items-center gap-1 text-[10px] text-[var(--ink-subtle)]">
-                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                        Preparing next chapter…
-                      </span>
-                    )}
                   </>
                 ) : (
-                  <span>Press Play to narrate with Gemini 3.8 Flash TTS</span>
+                  <span>Press Play to generate this chapter</span>
                 )}
               </div>
             </div>

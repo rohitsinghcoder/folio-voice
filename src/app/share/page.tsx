@@ -8,9 +8,15 @@ function extractFirstUrl(
   for (const cand of candidates) {
     const raw = Array.isArray(cand) ? cand[0] : cand;
     if (!raw) continue;
-    const match = raw.match(/https?:\/\/[^\s<>"')]+/i);
+    const match = raw.match(/https?:\/\/[^\s<>"']+/i);
     if (match) {
-      return match[0].replace(/[.,;:!?]+$/, "");
+      let value = match[0].replace(/[.,;:!?]+$/, "");
+      while (
+        value.endsWith(")") &&
+        value.split(")").length > value.split("(").length
+      )
+        value = value.slice(0, -1);
+      return value;
     }
   }
   return null;

@@ -419,6 +419,7 @@ export function SettingsModal({
               </div>
             </div>
 
+            <p className="mb-3 text-xs text-[var(--ink-muted)]">These voices apply to Gemini mode. New previews use speech quota. Saved previews replay for free.</p>
             {/* Gender Segmented Pills */}
             <div className="mb-2 flex items-center gap-1.5">
               {(
@@ -689,11 +690,10 @@ export function SettingsModal({
               <div>
                 <div className="flex items-center gap-1.5 text-sm font-medium text-[var(--ink)]">
                   <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  <span>Word-level sync (Gemini 3.5 Transcribe)</span>
+                  <span>Precise word sync</span>
                 </div>
                 <p className="text-xs text-[var(--ink-subtle)]">
-                  Highlights each word to the millisecond on uninterrupted
-                  studio audio.
+                  Uses an extra Gemini transcription for new audio. Switch off for estimated word timing.
                 </p>
               </div>
               <button

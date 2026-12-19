@@ -1,7 +1,7 @@
 {
-  "name": "Folio Voice — Visual Article Reader",
+  "name": "Folio Voice — Visual reader",
   "short_name": "Folio Voice",
-  "description": "Studio-grade Gemini TTS article reader with live-synced charts and word highlighting",
+  "description": "Listen to original articles with synced figures and share sources in one PDF.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

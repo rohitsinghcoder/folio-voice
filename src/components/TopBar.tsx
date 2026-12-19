@@ -119,6 +119,7 @@ export const TopBar = React.memo(function TopBar({
                 setMobileAddOpen((open) => !open);
                 setTimeout(() => mobileInputRef.current?.focus(), 60);
               }}
+              aria-label="New link"
               disabled={isExtracting}
               className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition cursor-pointer ${
                 mobileAddOpen
@@ -139,7 +140,7 @@ export const TopBar = React.memo(function TopBar({
               ) : (
                 <>
                   <Plus className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  <span>New Link</span>
+                  <span className="hidden min-[440px]:inline">New Link</span>
                 </>
               )}
             </button>
@@ -270,7 +271,7 @@ export const TopBar = React.memo(function TopBar({
             {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
 
-          <Show when="signed-in">
+          {(process.env.NODE_ENV !== "development" || process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) && <><Show when="signed-in">
             <div className="ml-0.5 flex items-center">
               <UserButton
                 appearance={{
@@ -290,7 +291,7 @@ export const TopBar = React.memo(function TopBar({
                 Sign in
               </button>
             </SignInButton>
-          </Show>
+          </Show></>}
         </div>
       </div>
 

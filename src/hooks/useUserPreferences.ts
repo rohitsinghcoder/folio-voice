@@ -57,7 +57,7 @@ export function useUserPreferences({
       : 1.0
   );
   const [enableWordAlignment, setEnableWordAlignment] = useState<boolean>(
-    initialPreferences?.enableWordAlignment ?? true
+    initialPreferences?.enableWordAlignment ?? false
   );
   const [autoScroll, setAutoScroll] = useState<boolean>(
     initialPreferences?.autoScroll ?? true

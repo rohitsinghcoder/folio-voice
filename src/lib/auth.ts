@@ -194,7 +194,7 @@ export async function requireAuthorizedUser(): Promise<
  */
 export async function checkAndRecordUsage(
   userId: string,
-  eventType: "extract" | "tts_section" | "voice_preview",
+  eventType: "extract" | "tts_section" | "voice_preview" | "resolve",
   dailyLimit: number,
   charsCount = 0
 ): Promise<{ allowed: boolean; usedToday: number }> {

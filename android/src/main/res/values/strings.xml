@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Folio Voice</string>
+    <string name="collect">Collect in Folio Voice</string>
+    <string name="new_collection">New collection</string>
+    <string name="no_url">Share a public article or X link to collect its sources.</string>
+    <string name="asset_statements" translatable="false">[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://folio-voice-six.vercel.app\"}}]</string>
+    <color name="paper">#FAF8F4</color>
+    <color name="charcoal">#262624</color>
+    <color name="rust">#AD421F</color>
+    <color name="launch">@color/paper</color>
+    <bool name="light_bars">true</bool>
+    <style name="LaunchBase" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@drawable/launch</item>
+        <item name="android:statusBarColor">@color/launch</item>
+        <item name="android:navigationBarColor">@color/launch</item>
+        <item name="android:windowLightStatusBar">@bool/light_bars</item>
+    </style>
+    <style name="LaunchTheme" parent="LaunchBase"/>
+</resources>

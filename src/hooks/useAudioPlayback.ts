@@ -9,6 +9,7 @@ import type {
   UserReadingProgress,
   WordTiming,
 } from "@/types/article";
+import { deviceTimings, speakDevice } from "@/lib/device-voice";
 import type { GeminiTtsModelId, NarrationStyleId } from "@/lib/voices";
 
 export interface ActiveTimingState {
@@ -29,7 +30,7 @@ export const EMPTY_TIMING: ActiveTimingState = {
 
 function findActiveTiming(
   audioData: SectionAudioData | null,
-  timeSec: number
+  timeSec: number,
 ): ActiveTimingState {
   if (!audioData || audioData.wordTimings.length === 0) {
     return EMPTY_TIMING;
@@ -65,7 +66,7 @@ function findActiveTiming(
   const next: WordTiming | undefined = words[foundIdx + 1];
 
   const inPauseBeforeNext = Boolean(
-    next && timeSec > chosen.end + 0.12 && next.start - chosen.end >= 0.2
+    next && timeSec > chosen.end + 0.12 && next.start - chosen.end >= 0.2,
   );
 
   return {
@@ -112,12 +113,12 @@ function loadSavedProgress(articleId: string): SavedProgress | null {
 function saveLocalProgress(
   articleId: string,
   sectionIndex: number,
-  timeSec: number
+  timeSec: number,
 ) {
   try {
     window.localStorage.setItem(
       `folio-progress:${articleId}`,
-      JSON.stringify({ sectionIndex, timeSec })
+      JSON.stringify({ sectionIndex, timeSec }),
     );
   } catch {
     // ignore storage errors
@@ -126,7 +127,7 @@ function saveLocalProgress(
 
 function pickInitialProgress(
   article: ExtractedArticle | null,
-  cloudProg?: UserReadingProgress | null
+  cloudProg?: UserReadingProgress | null,
 ): { sectionIndex: number; timeSec: number } {
   if (!article) return { sectionIndex: 0, timeSec: 0 };
   const localProg =
@@ -137,16 +138,16 @@ function pickInitialProgress(
     cloudProg.activeSectionIndex < article.sections.length
       ? cloudProg.activeSectionIndex
       : localProg &&
-        localProg.sectionIndex >= 0 &&
-        localProg.sectionIndex < article.sections.length
-      ? localProg.sectionIndex
-      : 0;
+          localProg.sectionIndex >= 0 &&
+          localProg.sectionIndex < article.sections.length
+        ? localProg.sectionIndex
+        : 0;
   const timeSec =
     cloudProg && cloudProg.playbackTimeSec > 0
       ? cloudProg.playbackTimeSec
       : localProg && localProg.timeSec > 0
-      ? localProg.timeSec
-      : 0;
+        ? localProg.timeSec
+        : 0;
   return { sectionIndex, timeSec };
 }
 
@@ -178,17 +179,18 @@ export function useAudioPlayback({
   onStatusMessage,
 }: UseAudioPlaybackOptions) {
   const initialStart = pickInitialProgress(article, initialProgress);
-  const initialCurrentAudio = initialSectionAudio?.[initialStart.sectionIndex] ?? null;
+  const initialCurrentAudio =
+    initialSectionAudio?.[initialStart.sectionIndex] ?? null;
   const initialTiming = initialCurrentAudio
     ? findActiveTiming(
         initialCurrentAudio,
-        Math.min(initialStart.timeSec, initialCurrentAudio.duration)
+        Math.min(initialStart.timeSec, initialCurrentAudio.duration),
       )
     : EMPTY_TIMING;
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [activeSectionIndex, setActiveSectionIndex] = useState(
-    initialStart.sectionIndex
+    initialStart.sectionIndex,
   );
   const [sectionAudioMap, setSectionAudioMap] = useState<
     Record<number, SectionAudioData>
@@ -203,6 +205,27 @@ export function useAudioPlayback({
     useState<ActiveTimingState>(initialTiming);
   const [manualVisualId, setManualVisualId] = useState<string | null>(null);
 
+  const [device, setDevice] = useState(false);
+  const [deviceSupported, setDeviceSupported] = useState(false);
+  const stopVoice = useRef<(() => void) | null>(null);
+  const rateRef = useRef(playbackRate);
+  rateRef.current = playbackRate;
+  const cancelVoice = useCallback(() => {
+    stopVoice.current?.();
+    stopVoice.current = null;
+  }, []);
+  useEffect(() => {
+    if ("speechSynthesis" in window && "SpeechSynthesisUtterance" in window) {
+      setDeviceSupported(true);
+      try {
+        setDevice(localStorage.getItem("folio-device-voice") === "1");
+      } catch {}
+    }
+  }, []);
+  useEffect(
+    () => () => cancelVoice(),
+    [article, voice, model, style, cancelVoice],
+  );
   const pendingSeekRef = useRef<{
     sectionIndex: number;
     timeSec: number;
@@ -219,7 +242,7 @@ export function useAudioPlayback({
     Map<number, ReturnType<typeof setTimeout>>
   >(new Map());
   const skipFirstAudioFetchRef = useRef<boolean>(
-    Boolean(article && initialSectionAudio !== undefined)
+    Boolean(article && initialSectionAudio !== undefined),
   );
 
   const audioConfigKey = `${article?.id || ""}|${voice}|${model}|${style}`;
@@ -242,13 +265,13 @@ export function useAudioPlayback({
       sectionIndex: number,
       timeSec: number,
       blockId: string | null,
-      useBeacon = false
+      useBeacon = false,
     ) => {
       saveLocalProgress(articleObj.id, sectionIndex, timeSec);
       const totalSections = Math.max(1, articleObj.sections.length);
       const progressPct = Math.min(
         100,
-        Math.round(((sectionIndex + 0.5) / totalSections) * 100)
+        Math.round(((sectionIndex + 0.5) / totalSections) * 100),
       );
       const payload = JSON.stringify({
         activeSectionIndex: sectionIndex,
@@ -257,10 +280,14 @@ export function useAudioPlayback({
         progressPct,
       });
       const url = `/api/articles/${encodeURIComponent(articleObj.id)}/progress`;
-      if (useBeacon && typeof navigator !== "undefined" && navigator.sendBeacon) {
+      if (
+        useBeacon &&
+        typeof navigator !== "undefined" &&
+        navigator.sendBeacon
+      ) {
         navigator.sendBeacon(
           url,
-          new Blob([payload], { type: "application/json" })
+          new Blob([payload], { type: "application/json" }),
         );
         return;
       }
@@ -270,15 +297,16 @@ export function useAudioPlayback({
         body: payload,
       }).catch(() => {});
     },
-    []
+    [],
   );
 
   const resetForArticle = useCallback(
     (
       nextArticle: ExtractedArticle | null,
       cloudProg?: UserReadingProgress | null,
-      preloadedAudio?: Record<number, SectionAudioData>
+      preloadedAudio?: Record<number, SectionAudioData>,
     ) => {
+      cancelVoice();
       clearAllAlignmentPolls();
       if (audioRef.current) {
         audioRef.current.pause();
@@ -289,7 +317,7 @@ export function useAudioPlayback({
 
       const { sectionIndex, timeSec } = pickInitialProgress(
         nextArticle,
-        cloudProg
+        cloudProg,
       );
       const curAudio = preloadedAudio?.[sectionIndex] ?? null;
       const nextTiming = curAudio
@@ -307,13 +335,14 @@ export function useAudioPlayback({
       setGeneratingSections({});
       lastSavedSecRef.current = -1;
     },
-    [clearAllAlignmentPolls]
+    [clearAllAlignmentPolls],
   );
 
   const pauseAndFlushProgress = useCallback(() => {
     const el = audioRef.current;
     if (article) {
-      const t = el ? el.currentTime : lastDisplayTimeRef.current;
+      cancelVoice();
+      const t = lastDisplayTimeRef.current;
       if (el) el.pause();
       setIsPlaying(false);
       syncProgressToCloud(
@@ -321,7 +350,7 @@ export function useAudioPlayback({
         activeSectionIndex,
         t,
         lastTimingRef.current.blockId,
-        false
+        false,
       );
     } else if (el) {
       el.pause();
@@ -329,7 +358,12 @@ export function useAudioPlayback({
     }
     loadedAudioSrcRef.current = null;
     clearAllAlignmentPolls();
-  }, [article, activeSectionIndex, syncProgressToCloud, clearAllAlignmentPolls]);
+  }, [
+    article,
+    activeSectionIndex,
+    syncProgressToCloud,
+    clearAllAlignmentPolls,
+  ]);
 
   // Fetch already-cached audio metadata when article or voice/model/style changes
   useEffect(() => {
@@ -380,11 +414,17 @@ export function useAudioPlayback({
     }
   }, [playbackRate]);
 
-  const currentSectionAudio = sectionAudioMap[activeSectionIndex] || null;
+  const currentSectionAudio = useMemo(
+    () =>
+      device && article
+        ? deviceTimings(article, activeSectionIndex)
+        : sectionAudioMap[activeSectionIndex] || null,
+    [article, device, sectionAudioMap, activeSectionIndex],
+  );
 
   // Low-overhead rAF sync loop (only triggers React state on word boundary or >=0.15s delta)
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying || device) return;
     let rafId = 0;
 
     const tick = () => {
@@ -416,7 +456,7 @@ export function useAudioPlayback({
             activeSectionIndex,
             now,
             lastTimingRef.current.blockId,
-            false
+            false,
           );
         }
       }
@@ -438,13 +478,13 @@ export function useAudioPlayback({
     if (!article) return;
     const onHide = () => {
       if (document.visibilityState === "hidden") {
-        const t = audioRef.current?.currentTime ?? lastDisplayTimeRef.current;
+        const t = lastDisplayTimeRef.current;
         syncProgressToCloud(
           article,
           activeSectionIndex,
           t,
           lastTimingRef.current.blockId,
-          true
+          true,
         );
       }
     };
@@ -458,7 +498,7 @@ export function useAudioPlayback({
       setDisplayTime(timeSec);
       const timing = findActiveTiming(
         audioOverride !== undefined ? audioOverride : currentSectionAudio,
-        timeSec
+        timeSec,
       );
       lastTimingRef.current = timing;
       setActiveTiming(timing);
@@ -466,7 +506,7 @@ export function useAudioPlayback({
         saveLocalProgress(article.id, activeSectionIndex, timeSec);
       }
     },
-    [currentSectionAudio, article, activeSectionIndex]
+    [currentSectionAudio, article, activeSectionIndex],
   );
 
   const scheduleAlignmentUpgradePoll = useCallback(
@@ -476,7 +516,7 @@ export function useAudioPlayback({
       targetVoice: string,
       targetModel: string,
       targetStyle: string,
-      requestConfigKey: string
+      requestConfigKey: string,
     ) => {
       const existingTimer = alignmentPollTimersRef.current.get(secIndex);
       if (existingTimer) clearTimeout(existingTimer);
@@ -496,7 +536,7 @@ export function useAudioPlayback({
             style: targetStyle,
           });
           const res = await fetch(
-            `/api/articles/${encodeURIComponent(articleId)}/audio?${params}`
+            `/api/articles/${encodeURIComponent(articleId)}/audio?${params}`,
           );
           if (res.ok && audioConfigKeyRef.current === requestConfigKey) {
             const data = (await res.json()) as {
@@ -530,24 +570,19 @@ export function useAudioPlayback({
       const initial = setTimeout(poll, 2200);
       alignmentPollTimersRef.current.set(secIndex, initial);
     },
-    []
+    [],
   );
 
   const ensureSectionAudio = useCallback(
-    async (
-      secIndex: number,
-      isBackgroundPrefetch = false
-    ): Promise<SectionAudioData | null> => {
+    async (secIndex: number): Promise<SectionAudioData | null> => {
       if (!article) return null;
       if (sectionAudioMap[secIndex]) return sectionAudioMap[secIndex];
 
       const requestConfigKey = `${article.id}|${voice}|${model}|${style}`;
       setGeneratingSections((prev) => ({ ...prev, [secIndex]: true }));
-      if (!isBackgroundPrefetch) {
-        onStatusMessage(
-          `Synthesizing Chapter ${secIndex + 1} with ${voice} (${model === "gemini-3.8-flash-tts" ? "3.8 Flash TTS" : "Flash-Lite"})…`
-        );
-      }
+      onStatusMessage(
+        `Synthesizing Chapter ${secIndex + 1} with ${voice} (${model === "gemini-3.8-flash-tts" ? "3.8 Flash TTS" : "Flash-Lite"})…`,
+      );
 
       try {
         const res = await fetch(
@@ -561,9 +596,9 @@ export function useAudioPlayback({
               model,
               style,
               enableWordAlignment,
-              waitForAlignment: isBackgroundPrefetch,
+              waitForAlignment: false,
             }),
-          }
+          },
         );
         const data = await res.json();
         if (!res.ok) {
@@ -574,9 +609,7 @@ export function useAudioPlayback({
         }
         const audioData = data.audio as SectionAudioData;
         setSectionAudioMap((prev) => ({ ...prev, [secIndex]: audioData }));
-        if (!isBackgroundPrefetch) {
-          onStatusMessage(null);
-        }
+        onStatusMessage(null);
         if (audioData.alignmentPending && enableWordAlignment) {
           scheduleAlignmentUpgradePoll(
             article.id,
@@ -584,18 +617,15 @@ export function useAudioPlayback({
             voice,
             audioData.model,
             style,
-            requestConfigKey
+            requestConfigKey,
           );
         }
         onRefreshLibrary();
         return audioData;
       } catch (err) {
-        if (
-          !isBackgroundPrefetch &&
-          audioConfigKeyRef.current === requestConfigKey
-        ) {
+        if (audioConfigKeyRef.current === requestConfigKey) {
           onError(
-            err instanceof Error ? err.message : "Failed to generate audio"
+            err instanceof Error ? err.message : "Failed to generate audio",
           );
           onStatusMessage(null);
         }
@@ -617,7 +647,7 @@ export function useAudioPlayback({
       onError,
       onStatusMessage,
       scheduleAlignmentUpgradePoll,
-    ]
+    ],
   );
 
   const playSectionAudioAt = useCallback(
@@ -625,7 +655,7 @@ export function useAudioPlayback({
       secIndex: number,
       timeSec: number,
       autoPlay: boolean,
-      audioDataOverride?: SectionAudioData
+      audioDataOverride?: SectionAudioData,
     ) => {
       if (!article) return;
       onError(null);
@@ -634,16 +664,29 @@ export function useAudioPlayback({
       const audioData =
         audioDataOverride ||
         sectionAudioMap[secIndex] ||
-        (await ensureSectionAudio(secIndex, false));
+        (await ensureSectionAudio(secIndex));
 
       if (!audioData) return;
 
       const el = audioRef.current;
       if (!el) return;
 
+      const selected = lastTimingRef.current;
+      if (
+        !audioDataOverride &&
+        !sectionAudioMap[secIndex] &&
+        selected.blockId
+      ) {
+        timeSec =
+          audioData.wordTimings.find(
+            (w) =>
+              w.blockId === selected.blockId &&
+              w.wordIndexInBlock === selected.wordIndexInBlock,
+          )?.start ?? timeSec;
+      }
       const clampedTime = Math.max(
         0,
-        Math.min(timeSec, Math.max(0, audioData.duration - 0.1))
+        Math.min(timeSec, Math.max(0, audioData.duration - 0.1)),
       );
 
       syncTimeImmediately(clampedTime, audioData);
@@ -672,28 +715,161 @@ export function useAudioPlayback({
           }
         }
       }
-
-      const nextIdx = secIndex + 1;
-      if (
-        autoPlay &&
-        nextIdx < article.sections.length &&
-        !sectionAudioMap[nextIdx] &&
-        !generatingSections[nextIdx]
-      ) {
-        ensureSectionAudio(nextIdx, true);
-      }
     },
     [
       article,
       sectionAudioMap,
-      generatingSections,
       ensureSectionAudio,
       playbackRate,
       syncTimeImmediately,
       onError,
-    ]
+    ],
   );
 
+  const playDevice = useCallback(
+    (idx: number, start: number, play = true) => {
+      if (!article) return;
+      cancelVoice();
+      onError(null);
+      onStatusMessage(null);
+      const begin = (section: number, time: number) => {
+        const data = deviceTimings(article, section);
+        setActiveSectionIndex(section);
+        setDuration(data.duration);
+        function position(t: number) {
+          lastDisplayTimeRef.current = t;
+          setDisplayTime(t);
+          const timing = findActiveTiming(data, t);
+          lastTimingRef.current = timing;
+          setActiveTiming(timing);
+          const bucket = Math.floor(t / 6);
+          if (lastSavedSecRef.current !== bucket) {
+            lastSavedSecRef.current = bucket;
+            syncProgressToCloud(article!, section, t, timing.blockId);
+          }
+        }
+        const t = time >= data.duration ? 0 : Math.max(0, time);
+        position(t);
+        setIsPlaying(play);
+        if (!play) return;
+        stopVoice.current = speakDevice(
+          data,
+          t,
+          () => rateRef.current,
+          position,
+          () => {
+            stopVoice.current = null;
+            if (section + 1 < article.sections.length) begin(section + 1, 0);
+            else {
+              setIsPlaying(false);
+              position(0);
+            }
+          },
+          () => {
+            stopVoice.current = null;
+            setIsPlaying(false);
+            onError(
+              "No device speech available. Check your system voice settings or choose Gemini.",
+            );
+          },
+        );
+      };
+      begin(idx, start);
+    },
+    [article, cancelVoice, onError, onStatusMessage, syncProgressToCloud],
+  );
+
+  const switchVoice = useCallback(
+    (next: boolean) => {
+      if (
+        next === device ||
+        !article ||
+        Object.values(generatingSections).some(Boolean)
+      )
+        return;
+      cancelVoice();
+      pendingSeekRef.current = null;
+      loadedAudioSrcRef.current = null;
+      audioRef.current?.pause();
+      setIsPlaying(false);
+      setDevice(next);
+      onStatusMessage(null);
+      onError(null);
+      try {
+        localStorage.setItem("folio-device-voice", next ? "1" : "0");
+      } catch {}
+      const dest = next
+        ? deviceTimings(article, activeSectionIndex)
+        : sectionAudioMap[activeSectionIndex];
+      const current = lastTimingRef.current;
+      const match = dest?.wordTimings.find(
+        (w) =>
+          w.blockId === current.blockId &&
+          w.wordIndexInBlock === current.wordIndexInBlock,
+      );
+      if (dest)
+        syncTimeImmediately(match?.start ?? lastDisplayTimeRef.current, dest);
+      setDuration(dest?.duration || 0);
+    },
+    [
+      article,
+      device,
+      cancelVoice,
+      activeSectionIndex,
+      sectionAudioMap,
+      generatingSections,
+      onError,
+      onStatusMessage,
+      syncTimeImmediately,
+    ],
+  );
+
+  // Only explicit Play may request an uncached chapter.
+  const selectForPlayback = useCallback(
+    (idx: number, block?: ArticleBlock, word = 0) => {
+      if (
+        !article ||
+        !article.sections[idx] ||
+        Object.values(generatingSections).some(Boolean)
+      )
+        return;
+      const data = deviceTimings(article, idx);
+      const start = block
+        ? data.wordTimings.find(
+            (w) => w.blockId === block.id && w.wordIndexInBlock === word,
+          )?.start || 0
+        : 0;
+      if (device) {
+        playDevice(idx, start);
+        return;
+      }
+      if (sectionAudioMap[idx]) {
+        void playSectionAudioAt(idx, 0, true);
+        return;
+      }
+      pendingSeekRef.current = null;
+      loadedAudioSrcRef.current = null;
+      audioRef.current?.pause();
+      setIsPlaying(false);
+      setActiveSectionIndex(idx);
+      setDuration(0);
+      lastDisplayTimeRef.current = start;
+      setDisplayTime(start);
+      const timing = findActiveTiming(data, start);
+      lastTimingRef.current = timing;
+      setActiveTiming(timing);
+      onStatusMessage("Press Play for this chapter or choose Device.");
+    },
+    [
+      article,
+      device,
+      playDevice,
+      sectionAudioMap,
+      playSectionAudioAt,
+      onStatusMessage,
+      generatingSections,
+    ],
+  );
   const applyPendingSeek = useCallback(
     (allowClearIfClose: boolean) => {
       const el = audioRef.current;
@@ -723,7 +899,7 @@ export function useAudioPlayback({
         }
       }
     },
-    [playbackRate, syncTimeImmediately]
+    [playbackRate, syncTimeImmediately],
   );
 
   const handleAudioLoadedMetadata = useCallback(() => {
@@ -748,26 +924,26 @@ export function useAudioPlayback({
 
   const handleAudioPause = useCallback(() => {
     setIsPlaying(false);
-    if (audioRef.current) {
+    if (audioRef.current && loadedAudioSrcRef.current && !device) {
       syncTimeImmediately(audioRef.current.currentTime);
     }
-  }, [syncTimeImmediately]);
+  }, [syncTimeImmediately, device]);
 
   const handleAudioEnded = useCallback(() => {
     setIsPlaying(false);
-    if (!article) return;
+    if (!article || device) return;
     const nextIdx = activeSectionIndex + 1;
     if (nextIdx < article.sections.length) {
-      playSectionAudioAt(nextIdx, 0, true);
+      selectForPlayback(nextIdx);
     }
-  }, [article, activeSectionIndex, playSectionAudioAt]);
+  }, [article, activeSectionIndex, selectForPlayback, device]);
 
   const handleAudioError = useCallback(() => {
     setIsPlaying(false);
     pendingSeekRef.current = null;
     loadedAudioSrcRef.current = null;
     onError(
-      "Audio playback failed to load. Check your connection and press Play to retry."
+      "Audio playback failed to load. Check your connection and press Play to retry.",
     );
   }, [onError]);
 
@@ -775,6 +951,21 @@ export function useAudioPlayback({
     if (!article) return;
     const el = audioRef.current;
     const currentAudio = sectionAudioMap[activeSectionIndex];
+    if (Object.values(generatingSections).some(Boolean)) return;
+    if (device) {
+      if (isPlaying) {
+        cancelVoice();
+        setIsPlaying(false);
+        syncProgressToCloud(
+          article,
+          activeSectionIndex,
+          lastDisplayTimeRef.current,
+          lastTimingRef.current.blockId,
+        );
+      } else playDevice(activeSectionIndex, lastDisplayTimeRef.current);
+      return;
+    }
+    onStatusMessage(null);
 
     if (isPlaying && el) {
       el.pause();
@@ -784,7 +975,7 @@ export function useAudioPlayback({
         activeSectionIndex,
         el.currentTime,
         lastTimingRef.current.blockId,
-        false
+        false,
       );
       return;
     }
@@ -806,50 +997,78 @@ export function useAudioPlayback({
     await playSectionAudioAt(
       activeSectionIndex,
       lastDisplayTimeRef.current || 0,
-      true
+      true,
     );
   }, [
     article,
     sectionAudioMap,
     activeSectionIndex,
     isPlaying,
+    device,
+    playDevice,
+    generatingSections,
+    cancelVoice,
+    onStatusMessage,
     playSectionAudioAt,
     syncProgressToCloud,
   ]);
 
   const handleSeek = useCallback(
     (timeSec: number) => {
+      if (device) {
+        playDevice(activeSectionIndex, timeSec, isPlaying);
+        return;
+      }
       const el = audioRef.current;
-      if (!el) return;
+      if (!el || !loadedAudioSrcRef.current) return;
       const clamped = Math.max(0, Math.min(timeSec, el.duration || timeSec));
       seekGuardUntilRef.current = Date.now() + 280;
       el.currentTime = clamped;
       syncTimeImmediately(clamped);
     },
-    [syncTimeImmediately]
+    [syncTimeImmediately, device, playDevice, activeSectionIndex, isPlaying],
   );
 
   const handleSkipRelative = useCallback(
     (deltaSec: number) => {
+      if (device) {
+        playDevice(
+          activeSectionIndex,
+          Math.min(
+            lastDisplayTimeRef.current + deltaSec,
+            (currentSectionAudio?.duration || 1) - 0.1,
+          ),
+          isPlaying,
+        );
+        return;
+      }
+      if (!loadedAudioSrcRef.current) return;
       const el = audioRef.current;
       if (!el || !Number.isFinite(el.duration)) return;
       const next = Math.max(
         0,
-        Math.min(el.duration - 0.1, el.currentTime + deltaSec)
+        Math.min(el.duration - 0.1, el.currentTime + deltaSec),
       );
       seekGuardUntilRef.current = Date.now() + 250;
       el.currentTime = next;
       syncTimeImmediately(next);
     },
-    [syncTimeImmediately]
+    [
+      syncTimeImmediately,
+      device,
+      playDevice,
+      activeSectionIndex,
+      isPlaying,
+      currentSectionAudio,
+    ],
   );
 
   const handleSelectSection = useCallback(
     (secIndex: number) => {
       setManualVisualId(null);
-      playSectionAudioAt(secIndex, 0, true);
+      selectForPlayback(secIndex);
     },
-    [playSectionAudioAt]
+    [selectForPlayback],
   );
 
   const handlePrevSection = useCallback(() => {
@@ -870,15 +1089,16 @@ export function useAudioPlayback({
       setManualVisualId(null);
 
       const secIdx = block.sectionIndex;
-      const existingAudio = sectionAudioMap[secIdx];
-      const audioData =
-        existingAudio || (await ensureSectionAudio(secIdx, false));
-      if (!audioData) return;
+      const audioData = sectionAudioMap[secIdx];
+      if (device || !audioData) {
+        selectForPlayback(secIdx, block, wordIndex);
+        return;
+      }
 
       let targetTime: number | null = null;
       if (typeof wordIndex === "number") {
         const matchWord = audioData.wordTimings.find(
-          (w) => w.blockId === block.id && w.wordIndexInBlock === wordIndex
+          (w) => w.blockId === block.id && w.wordIndexInBlock === wordIndex,
         );
         if (matchWord) {
           const nudge =
@@ -890,14 +1110,14 @@ export function useAudioPlayback({
       }
       if (targetTime === null) {
         const matchBlock = audioData.blockTimings.find(
-          (bt) => bt.blockId === block.id
+          (bt) => bt.blockId === block.id,
         );
         targetTime = matchBlock ? matchBlock.start : 0;
       }
 
       playSectionAudioAt(secIdx, targetTime, true, audioData);
     },
-    [article, sectionAudioMap, ensureSectionAudio, playSectionAudioAt]
+    [article, sectionAudioMap, device, selectForPlayback, playSectionAudioAt],
   );
 
   const handleJumpToVisualContext = useCallback(
@@ -910,7 +1130,7 @@ export function useAudioPlayback({
         handleBlockClick(targetBlock);
       }
     },
-    [article, handleBlockClick]
+    [article, handleBlockClick],
   );
 
   const handleSelectVisual = useCallback((visId: string) => {
@@ -922,6 +1142,7 @@ export function useAudioPlayback({
   }, []);
 
   const handlePreviewStart = useCallback(() => {
+    cancelVoice();
     if (audioRef.current) {
       audioRef.current.pause();
       setIsPlaying(false);
@@ -950,7 +1171,6 @@ export function useAudioPlayback({
     manualVisualId !== null && manualVisualId !== syncedVisualId;
 
   const isGeneratingCurrent = Boolean(generatingSections[activeSectionIndex]);
-  const isPrefetchingNext = Boolean(generatingSections[activeSectionIndex + 1]);
 
   // Android Chrome Lock-Screen & Background Notification Media Controls
   useEffect(() => {
@@ -969,7 +1189,7 @@ export function useAudioPlayback({
     try {
       ms.metadata = new MediaMetadata({
         title: section?.title || article.title,
-        artist: `${article.domain} · ${voice}`,
+        artist: `${article.domain} · ${device ? "Device" : voice}`,
         album: article.title,
         artwork: currentVisual
           ? [
@@ -988,25 +1208,27 @@ export function useAudioPlayback({
     } catch {
       // ignore if unsupported
     }
-
     ms.playbackState = isPlaying ? "playing" : "paused";
 
     const safeSetHandler = (
       action: MediaSessionAction,
-      handler: MediaSessionActionHandler | null
+      handler: MediaSessionActionHandler | null,
     ) => {
       try {
         ms.setActionHandler(action, handler);
       } catch {}
     };
-
-    safeSetHandler("play", () => handleTogglePlay());
-    safeSetHandler("pause", () => handleTogglePlay());
+    safeSetHandler("play", () => {
+      if (!isPlaying) void handleTogglePlay();
+    });
+    safeSetHandler("pause", () => {
+      if (isPlaying) void handleTogglePlay();
+    });
     safeSetHandler("seekbackward", (details) =>
-      handleSkipRelative(-(details?.seekOffset || 15))
+      handleSkipRelative(-(details?.seekOffset || 15)),
     );
     safeSetHandler("seekforward", (details) =>
-      handleSkipRelative(details?.seekOffset || 15)
+      handleSkipRelative(details?.seekOffset || 15),
     );
     safeSetHandler("seekto", (details) => {
       if (typeof details?.seekTime === "number") handleSeek(details.seekTime);
@@ -1015,18 +1237,31 @@ export function useAudioPlayback({
       "previoustrack",
       activeSectionIndex > 0
         ? () => handleSelectSection(activeSectionIndex - 1)
-        : null
+        : null,
     );
     safeSetHandler(
       "nexttrack",
       activeSectionIndex < article.sections.length - 1
         ? () => handleSelectSection(activeSectionIndex + 1)
-        : null
+        : null,
     );
+    return () => {
+      for (const action of [
+        "play",
+        "pause",
+        "seekbackward",
+        "seekforward",
+        "seekto",
+        "previoustrack",
+        "nexttrack",
+      ] as const)
+        safeSetHandler(action, null);
+    };
   }, [
     article,
     activeSectionIndex,
     displayedVisualId,
+    device,
     voice,
     isPlaying,
     handleTogglePlay,
@@ -1037,15 +1272,17 @@ export function useAudioPlayback({
 
   return {
     audioRef,
+    device,
+    deviceSupported,
+    switchVoice,
     activeSectionIndex,
     sectionAudioMap,
     generatingSections,
     currentSectionAudio,
     isPlaying,
     isGeneratingCurrent,
-    isPrefetchingNext,
     displayTime,
-    duration,
+    duration: device ? currentSectionAudio?.duration || 0 : duration,
     activeTiming,
     activeBlockId,
     activeBlock,

@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "io.github.rohitsinghcoder.foliovoice",
+      "sha256_cert_fingerprints": [
+        "E0:DD:50:CC:14:BF:6C:7A:CE:56:9E:3F:BB:0F:EB:64:51:0C:E0:EC:34:15:A5:6C:C4:69:C6:3E:34:B7:58:20"
+      ]
+    }
+  }
+]

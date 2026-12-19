@@ -109,5 +109,6 @@ export function ThemedClerkProvider({
     };
   }, [isDark]);
 
+  if (process.env.NODE_ENV === "development" && !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) return <>{children}</>;
   return <ClerkProvider appearance={appearance}>{children}</ClerkProvider>;
 }

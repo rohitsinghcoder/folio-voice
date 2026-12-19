@@ -3,19 +3,41 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { SignInButton, useAuth } from "@clerk/nextjs";
-import { AlertCircle, ArrowLeft, AudioLines, Loader2, Lock } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  AudioLines,
+  Loader2,
+  Lock,
+} from "lucide-react";
 
 interface ShareImportClientProps {
   sharedUrl: string | null;
   sharedTitle?: string;
 }
 
-export function ShareImportClient({
+export function ShareImportClient(props: ShareImportClientProps) {
+  if (
+    process.env.NODE_ENV === "development" &&
+    !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+  ) {
+    return <Importer {...props} isLoaded isSignedIn />;
+  }
+  return <AuthenticatedImporter {...props} />;
+}
+
+function AuthenticatedImporter(props: ShareImportClientProps) {
+  const { isLoaded, isSignedIn } = useAuth();
+  return <Importer {...props} isLoaded={isLoaded} isSignedIn={!!isSignedIn} />;
+}
+
+function Importer({
+  isLoaded,
+  isSignedIn,
   sharedUrl,
   sharedTitle,
-}: ShareImportClientProps) {
+}: ShareImportClientProps & { isLoaded: boolean; isSignedIn: boolean }) {
   const router = useRouter();
-  const { isLoaded, isSignedIn } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const startedRef = useRef(false);
@@ -26,24 +48,17 @@ export function ShareImportClient({
     setIsImporting(true);
     setError(null);
 
-    fetch("/api/articles", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: sharedUrl }),
-    })
-      .then(async (res) => {
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.article?.id) {
-          throw new Error(data.error || "Could not extract this shared link.");
-        }
-        router.replace(`/read/${encodeURIComponent(data.article.id)}`);
-      })
-      .catch((err) => {
-        setError(
-          err instanceof Error ? err.message : "Failed to import shared URL."
-        );
-        setIsImporting(false);
-      });
+    try {
+      // Transfer the URL once in this tab. Folio shares its normal import
+      // path with the share target and never needs to refetch the first article.
+      sessionStorage.setItem("folio-incoming-link", sharedUrl);
+      router.replace("/");
+    } catch {
+      setError(
+        "Browser storage is unavailable. Open Folio and paste this link.",
+      );
+      setIsImporting(false);
+    }
   }, [isLoaded, isSignedIn, sharedUrl, router]);
 
   return (
@@ -158,8 +173,8 @@ export function ShareImportClient({
               {sharedUrl}
             </p>
             <p className="mt-3 text-xs text-[var(--ink-muted)]">
-              Capturing text and high-DPI charts so you can start listening right
-              away.
+              Capturing text and high-DPI charts so you can start listening
+              right away.
             </p>
           </>
         )}
