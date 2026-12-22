@@ -238,6 +238,9 @@ export function useAudioPlayback({
   const lastTimingRef = useRef<ActiveTimingState>(initialTiming);
   const lastSavedSecRef = useRef<number>(-1);
   const audioConfigKeyRef = useRef<string>("");
+  const requests = useRef(new Map<number, Promise<SectionAudioData>>());
+  const playbackIntent = useRef(0);
+  const lastLookahead = useRef<number | null>(null);
   const alignmentPollTimersRef = useRef<
     Map<number, ReturnType<typeof setTimeout>>
   >(new Map());
@@ -255,9 +258,16 @@ export function useAudioPlayback({
     alignmentPollTimersRef.current.clear();
   }, []);
 
-  useEffect(() => {
-    return () => clearAllAlignmentPolls();
+  const invalidatePlayback = useCallback(() => {
+    playbackIntent.current++;
+    pendingSeekRef.current = null;
+    loadedAudioSrcRef.current = null;
+    requests.current.clear();
+    lastLookahead.current = null;
+    clearAllAlignmentPolls();
   }, [clearAllAlignmentPolls]);
+
+  useEffect(() => invalidatePlayback, [audioConfigKey, invalidatePlayback]);
 
   const syncProgressToCloud = useCallback(
     (
@@ -307,12 +317,10 @@ export function useAudioPlayback({
       preloadedAudio?: Record<number, SectionAudioData>,
     ) => {
       cancelVoice();
-      clearAllAlignmentPolls();
+      invalidatePlayback();
       if (audioRef.current) {
         audioRef.current.pause();
       }
-      loadedAudioSrcRef.current = null;
-      pendingSeekRef.current = null;
       setIsPlaying(false);
 
       const { sectionIndex, timeSec } = pickInitialProgress(
@@ -335,7 +343,7 @@ export function useAudioPlayback({
       setGeneratingSections({});
       lastSavedSecRef.current = -1;
     },
-    [clearAllAlignmentPolls],
+    [cancelVoice, invalidatePlayback],
   );
 
   const pauseAndFlushProgress = useCallback(() => {
@@ -356,13 +364,14 @@ export function useAudioPlayback({
       el.pause();
       setIsPlaying(false);
     }
-    loadedAudioSrcRef.current = null;
-    clearAllAlignmentPolls();
+    invalidatePlayback();
+    setGeneratingSections({});
   }, [
     article,
     activeSectionIndex,
     syncProgressToCloud,
-    clearAllAlignmentPolls,
+    cancelVoice,
+    invalidatePlayback,
   ]);
 
   // Fetch already-cached audio metadata when article or voice/model/style changes
@@ -374,12 +383,12 @@ export function useAudioPlayback({
     }
 
     let cancelled = false;
-    clearAllAlignmentPolls();
+    invalidatePlayback();
+    onStatusMessage(null);
 
     if (audioRef.current) {
       audioRef.current.pause();
     }
-    loadedAudioSrcRef.current = null;
     setIsPlaying(false);
     setSectionAudioMap({});
     setGeneratingSections({});
@@ -389,9 +398,9 @@ export function useAudioPlayback({
       .then((r) => (r.ok ? r.json() : { cached: {} }))
       .then((data: { cached?: Record<number, SectionAudioData> }) => {
         if (!cancelled && data.cached) {
-          setSectionAudioMap(data.cached);
+          setSectionAudioMap((prev) => ({ ...data.cached, ...prev }));
           const curCached = data.cached[activeSectionIndex];
-          if (curCached) {
+          if (curCached && !loadedAudioSrcRef.current) {
             setDuration(curCached.duration);
             const t = Math.min(lastDisplayTimeRef.current, curCached.duration);
             const timing = findActiveTiming(curCached, t);
@@ -405,7 +414,7 @@ export function useAudioPlayback({
     return () => {
       cancelled = true;
     };
-  }, [article, voice, model, style, clearAllAlignmentPolls]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [article, voice, model, style, invalidatePlayback, onStatusMessage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync playbackRate onto <audio>
   useEffect(() => {
@@ -493,7 +502,11 @@ export function useAudioPlayback({
   }, [article, activeSectionIndex, syncProgressToCloud]);
 
   const syncTimeImmediately = useCallback(
-    (timeSec: number, audioOverride?: SectionAudioData | null) => {
+    (
+      timeSec: number,
+      audioOverride?: SectionAudioData | null,
+      sectionIndex = activeSectionIndex,
+    ) => {
       lastDisplayTimeRef.current = timeSec;
       setDisplayTime(timeSec);
       const timing = findActiveTiming(
@@ -503,7 +516,7 @@ export function useAudioPlayback({
       lastTimingRef.current = timing;
       setActiveTiming(timing);
       if (article) {
-        saveLocalProgress(article.id, activeSectionIndex, timeSec);
+        saveLocalProgress(article.id, sectionIndex, timeSec);
       }
     },
     [currentSectionAudio, article, activeSectionIndex],
@@ -542,10 +555,16 @@ export function useAudioPlayback({
             const data = (await res.json()) as {
               audio?: SectionAudioData | null;
             };
-            if (data.audio?.alignmentSource === "gemini-transcribe") {
+            if (
+              data.audio?.alignmentSource === "gemini-transcribe" &&
+              audioConfigKeyRef.current === requestConfigKey
+            ) {
               const upgraded = data.audio;
               setSectionAudioMap((prev) => ({ ...prev, [secIndex]: upgraded }));
-              if (audioRef.current) {
+              if (
+                audioRef.current &&
+                loadedAudioSrcRef.current === upgraded.audioUrl
+              ) {
                 const now = audioRef.current.currentTime;
                 const timing = findActiveTiming(upgraded, now);
                 lastTimingRef.current = timing;
@@ -573,68 +592,66 @@ export function useAudioPlayback({
     [],
   );
 
+  // Playback and lookahead share one request, even if the chapter ends
+  // before React has committed the newly generated audio to state.
   const ensureSectionAudio = useCallback(
-    async (secIndex: number): Promise<SectionAudioData | null> => {
-      if (!article) return null;
-      if (sectionAudioMap[secIndex]) return sectionAudioMap[secIndex];
+    (secIndex: number): Promise<SectionAudioData> => {
+      const cached = sectionAudioMap[secIndex];
+      if (cached) return Promise.resolve(cached);
+      const existing = requests.current.get(secIndex);
+      if (existing) return existing;
+      if (!article) return Promise.reject(new Error("No article selected"));
 
-      const requestConfigKey = `${article.id}|${voice}|${model}|${style}`;
       setGeneratingSections((prev) => ({ ...prev, [secIndex]: true }));
-      onStatusMessage(
-        `Synthesizing Chapter ${secIndex + 1} with ${voice} (${model === "gemini-3.8-flash-tts" ? "3.8 Flash TTS" : "Flash-Lite"})…`,
-      );
-
-      try {
-        const res = await fetch(
-          `/api/articles/${encodeURIComponent(article.id)}/audio`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              sectionIndex: secIndex,
-              voice,
-              model,
-              style,
-              enableWordAlignment,
-              waitForAlignment: false,
-            }),
-          },
-        );
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error || "TTS synthesis failed");
-        }
-        if (audioConfigKeyRef.current !== requestConfigKey) {
-          return null;
-        }
-        const audioData = data.audio as SectionAudioData;
-        setSectionAudioMap((prev) => ({ ...prev, [secIndex]: audioData }));
-        onStatusMessage(null);
-        if (audioData.alignmentPending && enableWordAlignment) {
-          scheduleAlignmentUpgradePoll(
-            article.id,
-            secIndex,
+      const request = fetch(
+        `/api/articles/${encodeURIComponent(article.id)}/audio`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sectionIndex: secIndex,
             voice,
-            audioData.model,
+            model,
             style,
-            requestConfigKey,
-          );
-        }
-        onRefreshLibrary();
-        return audioData;
-      } catch (err) {
-        if (audioConfigKeyRef.current === requestConfigKey) {
-          onError(
-            err instanceof Error ? err.message : "Failed to generate audio",
-          );
-          onStatusMessage(null);
-        }
-        return null;
-      } finally {
-        if (audioConfigKeyRef.current === requestConfigKey) {
-          setGeneratingSections((prev) => ({ ...prev, [secIndex]: false }));
-        }
-      }
+            enableWordAlignment,
+            waitForAlignment: false,
+          }),
+        },
+      )
+        .then(async (res) => {
+          const data = await res.json();
+          if (!res.ok || !data.audio) {
+            throw new Error(data.error || "TTS synthesis failed");
+          }
+          const audio = data.audio as SectionAudioData;
+          if (requests.current.get(secIndex) !== request) return audio;
+          setSectionAudioMap((prev) => ({ ...prev, [secIndex]: audio }));
+          if (audio.alignmentPending && enableWordAlignment) {
+            scheduleAlignmentUpgradePoll(
+              article.id,
+              secIndex,
+              voice,
+              audio.model,
+              style,
+              audioConfigKey,
+            );
+          }
+          onRefreshLibrary();
+          return audio;
+        })
+        .finally(() => {
+          if (requests.current.get(secIndex) === request) {
+            setGeneratingSections((prev) => ({ ...prev, [secIndex]: false }));
+          }
+        })
+        .catch((error) => {
+          if (requests.current.get(secIndex) === request) {
+            requests.current.delete(secIndex);
+          }
+          throw error;
+        });
+      requests.current.set(secIndex, request);
+      return request;
     },
     [
       article,
@@ -643,9 +660,8 @@ export function useAudioPlayback({
       model,
       style,
       enableWordAlignment,
+      audioConfigKey,
       onRefreshLibrary,
-      onError,
-      onStatusMessage,
       scheduleAlignmentUpgradePoll,
     ],
   );
@@ -655,41 +671,58 @@ export function useAudioPlayback({
       secIndex: number,
       timeSec: number,
       autoPlay: boolean,
-      audioDataOverride?: SectionAudioData,
+      target?: Pick<ActiveTimingState, "blockId" | "wordIndexInBlock">,
     ) => {
       if (!article) return;
+      const intent = ++playbackIntent.current;
       onError(null);
+      onStatusMessage(null);
       setActiveSectionIndex(secIndex);
+      if (secIndex !== activeSectionIndex) lastSavedSecRef.current = -1;
 
-      const audioData =
-        audioDataOverride ||
-        sectionAudioMap[secIndex] ||
-        (await ensureSectionAudio(secIndex));
-
-      if (!audioData) return;
+      let audioData = sectionAudioMap[secIndex];
+      if (!audioData) {
+        const selected =
+          target ??
+          (secIndex === activeSectionIndex ? lastTimingRef.current : null);
+        pendingSeekRef.current = null;
+        loadedAudioSrcRef.current = null;
+        audioRef.current?.pause();
+        setIsPlaying(false);
+        setDuration(0);
+        syncTimeImmediately(timeSec, null, secIndex);
+        onStatusMessage(`Synthesizing Chapter ${secIndex + 1} with ${voice}…`);
+        try {
+          audioData = await ensureSectionAudio(secIndex);
+        } catch (err) {
+          if (intent === playbackIntent.current) {
+            onError(
+              err instanceof Error ? err.message : "Failed to generate audio",
+            );
+          }
+          return;
+        } finally {
+          if (intent === playbackIntent.current) onStatusMessage(null);
+        }
+        if (intent !== playbackIntent.current) return;
+        if (selected?.blockId) {
+          timeSec =
+            audioData.wordTimings.find(
+              (w) =>
+                w.blockId === selected.blockId &&
+                w.wordIndexInBlock === selected.wordIndexInBlock,
+            )?.start ?? timeSec;
+        }
+      }
 
       const el = audioRef.current;
       if (!el) return;
-
-      const selected = lastTimingRef.current;
-      if (
-        !audioDataOverride &&
-        !sectionAudioMap[secIndex] &&
-        selected.blockId
-      ) {
-        timeSec =
-          audioData.wordTimings.find(
-            (w) =>
-              w.blockId === selected.blockId &&
-              w.wordIndexInBlock === selected.wordIndexInBlock,
-          )?.start ?? timeSec;
-      }
       const clampedTime = Math.max(
         0,
         Math.min(timeSec, Math.max(0, audioData.duration - 0.1)),
       );
 
-      syncTimeImmediately(clampedTime, audioData);
+      syncTimeImmediately(clampedTime, audioData, secIndex);
 
       if (loadedAudioSrcRef.current !== audioData.audioUrl) {
         loadedAudioSrcRef.current = audioData.audioUrl;
@@ -700,7 +733,7 @@ export function useAudioPlayback({
           audioData,
         };
         el.src = audioData.audioUrl;
-        el.playbackRate = playbackRate;
+        el.playbackRate = rateRef.current;
         el.load();
       } else {
         seekGuardUntilRef.current = Date.now() + 250;
@@ -720,7 +753,9 @@ export function useAudioPlayback({
       article,
       sectionAudioMap,
       ensureSectionAudio,
-      playbackRate,
+      voice,
+      activeSectionIndex,
+      onStatusMessage,
       syncTimeImmediately,
       onError,
     ],
@@ -781,12 +816,8 @@ export function useAudioPlayback({
 
   const switchVoice = useCallback(
     (next: boolean) => {
-      if (
-        next === device ||
-        !article ||
-        Object.values(generatingSections).some(Boolean)
-      )
-        return;
+      if (next === device || !article) return;
+      playbackIntent.current++;
       cancelVoice();
       pendingSeekRef.current = null;
       loadedAudioSrcRef.current = null;
@@ -817,22 +848,17 @@ export function useAudioPlayback({
       cancelVoice,
       activeSectionIndex,
       sectionAudioMap,
-      generatingSections,
       onError,
       onStatusMessage,
       syncTimeImmediately,
     ],
   );
 
-  // Only explicit Play may request an uncached chapter.
+  // Keep listening through a manual skip. While stopped, selecting a
+  // missing recording still lets the listener choose Device before Play.
   const selectForPlayback = useCallback(
     (idx: number, block?: ArticleBlock, word = 0) => {
-      if (
-        !article ||
-        !article.sections[idx] ||
-        Object.values(generatingSections).some(Boolean)
-      )
-        return;
+      if (!article?.sections[idx]) return;
       const data = deviceTimings(article, idx);
       const start = block
         ? data.wordTimings.find(
@@ -843,10 +869,16 @@ export function useAudioPlayback({
         playDevice(idx, start);
         return;
       }
-      if (sectionAudioMap[idx]) {
-        void playSectionAudioAt(idx, 0, true);
+      if (sectionAudioMap[idx] || isPlaying || generatingSections[idx]) {
+        void playSectionAudioAt(
+          idx,
+          start,
+          true,
+          block ? { blockId: block.id, wordIndexInBlock: word } : undefined,
+        );
         return;
       }
+      playbackIntent.current++;
       pendingSeekRef.current = null;
       loadedAudioSrcRef.current = null;
       audioRef.current?.pause();
@@ -867,6 +899,7 @@ export function useAudioPlayback({
       sectionAudioMap,
       playSectionAudioAt,
       onStatusMessage,
+      isPlaying,
       generatingSections,
     ],
   );
@@ -886,7 +919,11 @@ export function useAudioPlayback({
         }
       }
 
-      syncTimeImmediately(pending.timeSec, pending.audioData);
+      syncTimeImmediately(
+        pending.timeSec,
+        pending.audioData,
+        pending.sectionIndex,
+      );
 
       const settled = Math.abs(el.currentTime - pending.timeSec) <= 0.35;
       if (allowClearIfClose || settled || pending.timeSec < 0.2) {
@@ -918,9 +955,25 @@ export function useAudioPlayback({
     seekGuardUntilRef.current = 0;
   }, []);
 
-  const handleAudioPlay = useCallback(() => {
+  const handleAudioPlaying = useCallback(() => {
+    if (!article || device || !loadedAudioSrcRef.current) return;
     setIsPlaying(true);
-  }, []);
+    const nextIdx = activeSectionIndex + 1;
+    // "playing" can fire again after each seek, resume or buffering stall.
+    if (lastLookahead.current === nextIdx) return;
+    lastLookahead.current = nextIdx;
+    if (nextIdx < article.sections.length && !sectionAudioMap[nextIdx]) {
+      // A failed lookahead should not interrupt the chapter being heard.
+      // Playback will retry at the boundary and surface any persistent error.
+      void ensureSectionAudio(nextIdx).catch(() => {});
+    }
+  }, [
+    article,
+    device,
+    activeSectionIndex,
+    sectionAudioMap,
+    ensureSectionAudio,
+  ]);
 
   const handleAudioPause = useCallback(() => {
     setIsPlaying(false);
@@ -931,12 +984,12 @@ export function useAudioPlayback({
 
   const handleAudioEnded = useCallback(() => {
     setIsPlaying(false);
-    if (!article || device) return;
+    if (!article || device || !loadedAudioSrcRef.current) return;
     const nextIdx = activeSectionIndex + 1;
     if (nextIdx < article.sections.length) {
-      selectForPlayback(nextIdx);
+      void playSectionAudioAt(nextIdx, 0, true);
     }
-  }, [article, activeSectionIndex, selectForPlayback, device]);
+  }, [article, activeSectionIndex, playSectionAudioAt, device]);
 
   const handleAudioError = useCallback(() => {
     setIsPlaying(false);
@@ -951,7 +1004,7 @@ export function useAudioPlayback({
     if (!article) return;
     const el = audioRef.current;
     const currentAudio = sectionAudioMap[activeSectionIndex];
-    if (Object.values(generatingSections).some(Boolean)) return;
+    if (!device && generatingSections[activeSectionIndex] && !isPlaying) return;
     if (device) {
       if (isPlaying) {
         cancelVoice();
@@ -1115,7 +1168,7 @@ export function useAudioPlayback({
         targetTime = matchBlock ? matchBlock.start : 0;
       }
 
-      playSectionAudioAt(secIdx, targetTime, true, audioData);
+      void playSectionAudioAt(secIdx, targetTime, true);
     },
     [article, sectionAudioMap, device, selectForPlayback, playSectionAudioAt],
   );
@@ -1142,12 +1195,15 @@ export function useAudioPlayback({
   }, []);
 
   const handlePreviewStart = useCallback(() => {
+    playbackIntent.current++;
+    pendingSeekRef.current = null;
+    onStatusMessage(null);
     cancelVoice();
     if (audioRef.current) {
       audioRef.current.pause();
       setIsPlaying(false);
     }
-  }, []);
+  }, [cancelVoice, onStatusMessage]);
 
   const activeBlockId = useMemo(() => {
     if (activeTiming.blockId) return activeTiming.blockId;
@@ -1170,7 +1226,8 @@ export function useAudioPlayback({
   const isManualOverride =
     manualVisualId !== null && manualVisualId !== syncedVisualId;
 
-  const isGeneratingCurrent = Boolean(generatingSections[activeSectionIndex]);
+  const isGeneratingCurrent =
+    !device && Boolean(generatingSections[activeSectionIndex]);
 
   // Android Chrome Lock-Screen & Background Notification Media Controls
   useEffect(() => {
@@ -1305,7 +1362,7 @@ export function useAudioPlayback({
     handleAudioLoadedMetadata,
     handleAudioCanPlay,
     handleAudioSeeked,
-    handleAudioPlay,
+    handleAudioPlaying,
     handleAudioPause,
     handleAudioEnded,
     handleAudioError,

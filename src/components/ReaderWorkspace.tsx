@@ -313,7 +313,7 @@ function Workspace({
         onLoadedMetadata={playback.handleAudioLoadedMetadata}
         onCanPlay={playback.handleAudioCanPlay}
         onSeeked={playback.handleAudioSeeked}
-        onPlay={playback.handleAudioPlay}
+        onPlaying={playback.handleAudioPlaying}
         onPause={playback.handleAudioPause}
         onEnded={playback.handleAudioEnded}
         onError={playback.handleAudioError}
@@ -537,6 +537,7 @@ function Workspace({
           currentSectionAudio={playback.currentSectionAudio}
           isPlaying={playback.isPlaying}
           isGeneratingCurrent={playback.isGeneratingCurrent}
+          preparingNext={Boolean(playback.generatingSections[playback.activeSectionIndex + 1])}
           device={playback.device}
           deviceSupported={playback.deviceSupported}
           switchVoice={playback.switchVoice}

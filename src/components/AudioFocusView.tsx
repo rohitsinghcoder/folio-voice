@@ -154,7 +154,7 @@ export function AudioFocusView({
               Chapters ({article.sections.length})
             </h2>
             <span className="text-xs text-[var(--ink-subtle)]">
-              {currentVoice==="Device"?"Device voice":"Saved chapters play continuously"}
+              {currentVoice === "Device" ? "Device voice" : "Plays chapters automatically"}
             </span>
           </div>
 

@@ -37,6 +37,7 @@ interface PlayerDockProps {
   currentSectionAudio: SectionAudioData | null;
   isPlaying: boolean;
   isGeneratingCurrent: boolean;
+  preparingNext: boolean;
   device: boolean;
   deviceSupported: boolean;
   switchVoice: (device: boolean) => void;
@@ -70,6 +71,7 @@ export function PlayerDock({
   currentSectionAudio,
   isPlaying,
   isGeneratingCurrent,
+  preparingNext,
   device,
   deviceSupported,
   switchVoice,
@@ -355,7 +357,6 @@ export function PlayerDock({
                 <button
                   key={String(d)}
                   aria-pressed={device === d}
-                  disabled={isGeneratingCurrent}
                   onClick={() => switchVoice(d)}
                   className={
                     "min-h-9 cursor-pointer rounded-full px-3 font-semibold " +
@@ -372,13 +373,15 @@ export function PlayerDock({
         <span className="text-right text-xs leading-tight text-[var(--ink-muted)]">
           {device
             ? "No Gemini requests"
-            : currentSectionAudio
-              ? "Saved audio · free replay"
-              : isGeneratingCurrent
-                ? "Generating chapter…"
-                : precise
-                  ? "Play uses speech + word sync"
-                  : "Play uses speech quota"}
+            : isGeneratingCurrent
+              ? "Generating chapter…"
+              : preparingNext
+                ? `Preparing chapter ${activeSectionIndex + 2}…`
+                : currentSectionAudio && activeSectionIndex === article.sections.length - 1
+                  ? "Saved audio · free replay"
+                  : precise
+                    ? "New chapters use speech + word sync"
+                    : "New chapters use speech quota"}
         </span>
       </div>
       {/* MOBILE LAYOUT (< md): Slim 2-row studio dock or 1-row mini-bar (swipe down/up or tap chevron) */}
