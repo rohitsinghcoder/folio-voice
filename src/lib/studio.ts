@@ -1,4 +1,5 @@
 import type { ExtractedArticle } from "@/types/article";
+import { isHttpUrl } from "./input-kind";
 
 export type Source = {
   title: string;
@@ -18,7 +19,9 @@ export type Source = {
 export type Point = { text: string; source: number; page: number };
 export type Notebook = { id: string; sources: Source[]; notices?: string[] };
 export function sourceLinks(sources: Source[]) {
-  return [...new Set(sources.flatMap((s) => (s.url ? [s.url] : [])))];
+  return [
+    ...new Set(sources.flatMap((s) => (isHttpUrl(s.url) ? [s.url!] : []))),
+  ];
 }
 
 export function asSource(article: ExtractedArticle): Source {
@@ -52,7 +55,7 @@ export function asSource(article: ExtractedArticle): Source {
   return {
     title: article.title,
     articleId: article.id,
-    url: article.url,
+    url: isHttpUrl(article.url) ? article.url : undefined,
     pages,
   };
 }

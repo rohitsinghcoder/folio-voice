@@ -25,6 +25,7 @@ import { HomeLanding } from "./HomeLanding";
 import { LibraryDrawer } from "./LibraryDrawer";
 import { LightboxModal } from "./LightboxModal";
 import { MobileVisualTray } from "./MobileVisualTray";
+import { PasteTextModal } from "./PasteTextModal";
 import { PlayerDock } from "./PlayerDock";
 import { SettingsModal } from "./SettingsModal";
 import { TextPane } from "./TextPane";
@@ -90,6 +91,8 @@ function Workspace({
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [pasteModalOpen, setPasteModalOpen] = useState(false);
+  const [pasteInitialText, setPasteInitialText] = useState("");
 
   const prefs = useUserPreferences({
     isAuthenticated,
@@ -122,6 +125,14 @@ function Workspace({
   const handleCloseLibrary = useCallback(() => setLibraryOpen(false), []);
   const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
   const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
+  const handleOpenPasteText = useCallback((initialText = "") => {
+    setPasteInitialText(initialText);
+    setPasteModalOpen(true);
+  }, []);
+  const handleClosePasteText = useCallback(() => {
+    setPasteModalOpen(false);
+    setPasteInitialText("");
+  }, []);
   const handleZoomVisual = useCallback(
     (idx: number) => setLightboxIndex(idx),
     [],
@@ -162,6 +173,28 @@ function Workspace({
     [lib, playback, router],
   );
 
+  const handleCreateFromText = useCallback(
+    async (rawText: string, title?: string) => {
+      playback.pauseAndFlushProgress();
+      const created = await lib.createFromText(rawText, title);
+      if (!created) return;
+
+      const sameArticle = lib.article?.id === created.id;
+      playback.resetForArticle(created, null, {});
+      setPasteModalOpen(false);
+      setPasteInitialText("");
+      setLibraryOpen(false);
+      setLightboxIndex(null);
+
+      if (sameArticle) {
+        router.refresh();
+      } else {
+        router.push(`/read/${encodeURIComponent(created.id)}`);
+      }
+    },
+    [lib, playback, router],
+  );
+
   const handleRefreshArticle = useCallback(
     (url: string) => handleExtractUrl(url, true),
     [handleExtractUrl],
@@ -191,6 +224,7 @@ function Workspace({
     setLibraryOpen(false);
     setSettingsOpen(false);
     setLightboxIndex(null);
+    setPasteModalOpen(false);
     if (lib.article || lib.notFound) {
       lib.setArticle(null);
       router.push("/");
@@ -215,10 +249,13 @@ function Workspace({
         !lib.article ||
         lightboxIndex !== null ||
         settingsOpen ||
-        libraryOpen
+        libraryOpen ||
+        pasteModalOpen
       ) {
         return;
       }
+
+      const hasArticleVisuals = lib.article.visuals.length > 0;
 
       if (e.code === "Space") {
         e.preventDefault();
@@ -232,7 +269,7 @@ function Workspace({
       } else if (e.key === "1") {
         prefs.handleViewModeChange("split");
       } else if (e.key === "2") {
-        prefs.handleViewModeChange("visuals");
+        prefs.handleViewModeChange(hasArticleVisuals ? "visuals" : "audio");
       } else if (e.key === "3") {
         prefs.handleViewModeChange("audio");
       }
@@ -240,7 +277,15 @@ function Workspace({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lib.article, lightboxIndex, settingsOpen, libraryOpen, playback, prefs]);
+  }, [
+    lib.article,
+    lightboxIndex,
+    settingsOpen,
+    libraryOpen,
+    pasteModalOpen,
+    playback,
+    prefs,
+  ]);
 
   // Auth & Allowlist Gate Screen
   if (!isAuthLoaded && !initialArticle && !initialAccessDenied) {
@@ -305,6 +350,9 @@ function Workspace({
   }
 
   const article = lib.article;
+  const hasVisuals = Boolean(article && article.visuals.length > 0);
+  const effectiveViewMode =
+    !hasVisuals && prefs.viewMode === "visuals" ? "split" : prefs.viewMode;
 
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
@@ -333,10 +381,12 @@ function Workspace({
                 ),
             );
           }}
+          onOpenPasteText={handleOpenPasteText}
           isExtracting={lib.isExtracting}
-          viewMode={prefs.viewMode}
+          viewMode={effectiveViewMode}
           onViewModeChange={prefs.handleViewModeChange}
           hasArticle={Boolean(article)}
+          hasVisuals={hasVisuals}
           libraryCount={lib.library.length}
           onOpenLibrary={handleOpenLibrary}
           onOpenSettings={handleOpenSettings}
@@ -413,15 +463,15 @@ function Workspace({
           />
         ) : (
           <div className="h-full w-full">
-            {prefs.viewMode === "split" && (
+            {effectiveViewMode === "split" && (
               <div
                 className={`flex flex-col lg:grid h-full w-full ${
-                  article.visuals.length > 0
+                  hasVisuals
                     ? "lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)]"
                     : "lg:grid-cols-1"
                 }`}
               >
-                {article.visuals.length > 0 && (
+                {hasVisuals && (
                   <MobileVisualTray
                     visuals={article.visuals}
                     displayedVisualId={playback.displayedVisualId}
@@ -434,7 +484,11 @@ function Workspace({
                   />
                 )}
 
-                <div className="min-h-0 flex-1 lg:h-full overflow-hidden lg:border-r border-[var(--border)]">
+                <div
+                  className={`min-h-0 flex-1 lg:h-full overflow-hidden ${
+                    hasVisuals ? "lg:border-r border-[var(--border)]" : ""
+                  }`}
+                >
                   <TextPane
                     article={article}
                     activeSectionIndex={playback.activeSectionIndex}
@@ -459,11 +513,12 @@ function Workspace({
                     onBlockClick={playback.handleBlockClick}
                     onSelectSection={playback.handleSelectSection}
                     onSelectVisual={playback.handleSelectVisual}
-                    showInlineVisualChips={article.visuals.length > 0}
+                    showInlineVisualChips={hasVisuals}
+                    isWideCanvas={!hasVisuals}
                   />
                 </div>
 
-                {article.visuals.length > 0 && (
+                {hasVisuals && (
                   <div className="hidden lg:block h-full overflow-hidden">
                     <VisualStage
                       visuals={article.visuals}
@@ -481,7 +536,7 @@ function Workspace({
               </div>
             )}
 
-            {prefs.viewMode === "visuals" && (
+            {effectiveViewMode === "visuals" && hasVisuals && (
               <VisualStage
                 visuals={article.visuals}
                 displayedVisualId={playback.displayedVisualId}
@@ -505,19 +560,25 @@ function Workspace({
               />
             )}
 
-            {prefs.viewMode === "audio" && (
+            {effectiveViewMode === "audio" && (
               <AudioFocusView
                 article={article}
                 activeSectionIndex={playback.activeSectionIndex}
                 activeBlock={playback.activeBlock}
+                activeBlockId={playback.activeBlockId}
                 activeWordIndexInBlock={playback.activeTiming.wordIndexInBlock}
+                upcomingBlockId={
+                  playback.activeTiming.inPauseBeforeNext
+                    ? playback.activeTiming.nextBlockId
+                    : null
+                }
                 upcomingWordIndexInBlock={
-                  playback.activeTiming.inPauseBeforeNext &&
-                  playback.activeTiming.nextBlockId === playback.activeBlock?.id
+                  playback.activeTiming.inPauseBeforeNext
                     ? playback.activeTiming.nextWordIndexInBlock
                     : null
                 }
                 isPlaying={playback.isPlaying}
+                autoScroll={prefs.autoScroll}
                 sectionAudioMap={playback.sectionAudioMap}
                 generatingSections={playback.generatingSections}
                 currentVoice={playback.device ? "Device" : prefs.voice}
@@ -533,6 +594,7 @@ function Workspace({
       {article && (
         <PlayerDock
           article={article}
+          hasVisuals={hasVisuals}
           activeSectionIndex={playback.activeSectionIndex}
           currentSectionAudio={playback.currentSectionAudio}
           isPlaying={playback.isPlaying}
@@ -549,7 +611,7 @@ function Workspace({
           playbackRate={prefs.playbackRate}
           currentVoice={playback.device ? "Device" : prefs.voice}
           statusMessage={lib.statusMessage}
-          viewMode={prefs.viewMode}
+          viewMode={effectiveViewMode}
           onViewModeChange={prefs.handleViewModeChange}
           onTogglePlay={playback.handleTogglePlay}
           onSeek={playback.handleSeek}
@@ -584,6 +646,14 @@ function Workspace({
         autoScroll={prefs.autoScroll}
         onToggleAutoScroll={prefs.handleToggleAutoScroll}
         onPreviewStart={playback.handlePreviewStart}
+      />
+
+      <PasteTextModal
+        open={pasteModalOpen}
+        initialText={pasteInitialText}
+        isSubmitting={lib.isExtracting}
+        onClose={handleClosePasteText}
+        onSubmit={handleCreateFromText}
       />
 
       {article && (

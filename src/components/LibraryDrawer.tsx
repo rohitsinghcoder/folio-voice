@@ -11,6 +11,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
+import { isHttpUrl } from "@/lib/input-kind";
 import type { ArticleSummary } from "@/types/article";
 
 interface LibraryDrawerProps {
@@ -131,7 +132,7 @@ export function LibraryDrawer({
               <p className="mt-1 max-w-xs text-xs text-[var(--ink-subtle)]">
                 {filter === "bookmarked"
                   ? "Tap the bookmark icon on any article to pin it here."
-                  : "Paste any article URL in the bar above to extract its text and charts."}
+                  : "Paste any article URL or text to start listening."}
               </p>
             </div>
           ) : (
@@ -179,18 +180,20 @@ export function LibraryDrawer({
                           />
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onRefreshArticle(item.url);
-                          onClose();
-                        }}
-                        className="rounded-md p-1 text-[var(--ink-muted)] opacity-70 group-hover:opacity-100 hover:bg-[var(--surface)] hover:text-[var(--ink)] cursor-pointer"
-                        title="Re-extract latest content from URL"
-                        aria-label={`Refresh ${item.title}`}
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                      </button>
+                      {isHttpUrl(item.url) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onRefreshArticle(item.url);
+                            onClose();
+                          }}
+                          className="rounded-md p-1 text-[var(--ink-muted)] opacity-70 group-hover:opacity-100 hover:bg-[var(--surface)] hover:text-[var(--ink)] cursor-pointer"
+                          title="Re-extract latest content from URL"
+                          aria-label={`Refresh ${item.title}`}
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => onDeleteArticle(item.id)}
@@ -221,10 +224,16 @@ export function LibraryDrawer({
                         <Clock className="h-3 w-3" />
                         {item.estimatedMinutes} min
                       </span>
-                      <span className="inline-flex items-center gap-1">
-                        <ImageIcon className="h-3 w-3" />
-                        {item.visualCount} visuals
-                      </span>
+                      {item.visualCount > 0 ? (
+                        <span className="inline-flex items-center gap-1">
+                          <ImageIcon className="h-3 w-3" />
+                          {item.visualCount} visuals
+                        </span>
+                      ) : (
+                        <span className="tabular-nums">
+                          {item.wordCount.toLocaleString()} words
+                        </span>
+                      )}
                       <span className="inline-flex items-center gap-1">
                         <Volume2 className="h-3 w-3" />
                         {item.cachedAudioSections}/{item.sectionCount} chapters

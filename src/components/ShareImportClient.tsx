@@ -13,6 +13,7 @@ import {
 
 interface ShareImportClientProps {
   sharedUrl: string | null;
+  sharedText?: string | null;
   sharedTitle?: string;
 }
 
@@ -35,31 +36,60 @@ function Importer({
   isLoaded,
   isSignedIn,
   sharedUrl,
+  sharedText,
   sharedTitle,
 }: ShareImportClientProps & { isLoaded: boolean; isSignedIn: boolean }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const startedRef = useRef(false);
+  const hasPayload = Boolean(sharedUrl || sharedText);
 
   useEffect(() => {
-    if (!isLoaded || !isSignedIn || !sharedUrl || startedRef.current) return;
+    if (!isLoaded || !isSignedIn || !hasPayload || startedRef.current) return;
     startedRef.current = true;
     setIsImporting(true);
     setError(null);
 
-    try {
-      // Transfer the URL once in this tab. Folio shares its normal import
-      // path with the share target and never needs to refetch the first article.
-      sessionStorage.setItem("folio-incoming-link", sharedUrl);
-      router.replace("/");
-    } catch {
-      setError(
-        "Browser storage is unavailable. Open Folio and paste this link.",
-      );
-      setIsImporting(false);
+    if (sharedUrl) {
+      try {
+        // Transfer the URL once in this tab. Folio shares its normal import
+        // path with the share target and never needs to refetch the first article.
+        sessionStorage.setItem("folio-incoming-link", sharedUrl);
+        router.replace("/");
+      } catch {
+        setError(
+          "Browser storage is unavailable. Open Folio and paste this link.",
+        );
+        setIsImporting(false);
+      }
+      return;
     }
-  }, [isLoaded, isSignedIn, sharedUrl, router]);
+
+    if (sharedText) {
+      void fetch("/api/articles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: sharedText,
+          ...(sharedTitle?.trim() ? { title: sharedTitle.trim() } : {}),
+        }),
+      })
+        .then(async (res) => {
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.article?.id) {
+            throw new Error(data.error || "Could not prepare shared text.");
+          }
+          router.replace(`/read/${encodeURIComponent(data.article.id)}`);
+        })
+        .catch((err) => {
+          setError(
+            err instanceof Error ? err.message : "Could not import shared text.",
+          );
+          setIsImporting(false);
+        });
+    }
+  }, [isLoaded, isSignedIn, hasPayload, sharedUrl, sharedText, sharedTitle, router]);
 
   return (
     <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[var(--bg)] px-6 text-center text-[var(--ink)]">
@@ -74,14 +104,14 @@ function Importer({
           )}
         </div>
 
-        {!sharedUrl ? (
+        {!hasPayload ? (
           <>
             <h1 className="font-serif text-2xl font-semibold text-[var(--ink)]">
-              No article link found
+              Nothing to import
             </h1>
             <p className="mt-2 text-sm text-[var(--ink-muted)]">
-              The shared item did not contain an http(s) URL. Paste a link from
-              Folio Voice Home instead.
+              The shared item did not contain a link or text. Paste a URL or
+              text from Folio Voice Home instead.
             </p>
             <button
               type="button"
@@ -98,13 +128,15 @@ function Importer({
               Opening Folio Voice…
             </h1>
             <p className="mt-2 truncate font-mono text-xs text-[var(--ink-subtle)]">
-              {sharedUrl}
+              {sharedUrl || sharedText?.slice(0, 90)}
             </p>
           </>
         ) : !isSignedIn ? (
           <>
             <h1 className="font-serif text-2xl font-semibold text-[var(--ink)]">
-              Sign in to read shared article
+              {sharedUrl
+                ? "Sign in to read shared article"
+                : "Sign in to listen to shared text"}
             </h1>
             {sharedTitle && (
               <p className="mt-2 text-sm font-medium text-[var(--ink)]">
@@ -112,7 +144,7 @@ function Importer({
               </p>
             )}
             <p className="mt-1 truncate font-mono text-xs text-[var(--ink-subtle)]">
-              {sharedUrl}
+              {sharedUrl || sharedText?.slice(0, 90)}
             </p>
             <div className="mt-6">
               <SignInButton mode="modal">
@@ -162,7 +194,7 @@ function Importer({
         ) : (
           <>
             <h1 className="font-serif text-2xl font-semibold text-[var(--ink)]">
-              Importing shared article…
+              {sharedUrl ? "Importing shared article…" : "Preparing shared text…"}
             </h1>
             {sharedTitle && (
               <p className="mt-2 text-sm font-medium text-[var(--ink)]">
@@ -170,11 +202,12 @@ function Importer({
               </p>
             )}
             <p className="mt-1.5 truncate font-mono text-xs text-[var(--ink-subtle)]">
-              {sharedUrl}
+              {sharedUrl || sharedText?.slice(0, 90)}
             </p>
             <p className="mt-3 text-xs text-[var(--ink-muted)]">
-              Capturing text and high-DPI charts so you can start listening
-              right away.
+              {sharedUrl
+                ? "Capturing text and high-DPI charts so you can start listening right away."
+                : "Formatting chapters so you can start listening with word highlights right away."}
             </p>
           </>
         )}

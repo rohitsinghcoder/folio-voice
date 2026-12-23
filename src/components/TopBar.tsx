@@ -7,6 +7,7 @@ import {
   BookOpen,
   ClipboardPaste,
   Columns2,
+  FileText,
   Headphones,
   Image as ImageIcon,
   Library,
@@ -18,16 +19,19 @@ import {
   Sun,
   X,
 } from "lucide-react";
+import { extractLinkInput } from "@/lib/input-kind";
 import type { ReaderViewMode } from "@/types/article";
 
 interface TopBarProps {
   urlInput: string;
   onUrlInputChange: (val: string) => void;
   onExtractUrl: (url: string, forceRefresh?: boolean) => void;
+  onOpenPasteText: (initialText?: string) => void;
   isExtracting: boolean;
   viewMode: ReaderViewMode;
   onViewModeChange: (mode: ReaderViewMode) => void;
   hasArticle: boolean;
+  hasVisuals: boolean;
   libraryCount: number;
   onOpenLibrary: () => void;
   onOpenSettings: () => void;
@@ -41,10 +45,12 @@ export const TopBar = React.memo(function TopBar({
   urlInput,
   onUrlInputChange,
   onExtractUrl,
+  onOpenPasteText,
   isExtracting,
   viewMode,
   onViewModeChange,
   hasArticle,
+  hasVisuals,
   libraryCount,
   onOpenLibrary,
   onOpenSettings,
@@ -59,8 +65,15 @@ export const TopBar = React.memo(function TopBar({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!urlInput.trim() || isExtracting) return;
-    onExtractUrl(urlInput.trim());
+    const trimmed = urlInput.trim();
+    if (!trimmed || isExtracting) return;
+    const link = extractLinkInput(trimmed);
+    if (link) {
+      onExtractUrl(link);
+    } else {
+      onUrlInputChange("");
+      onOpenPasteText(trimmed);
+    }
     setMobileAddOpen(false);
   };
 
@@ -69,16 +82,31 @@ export const TopBar = React.memo(function TopBar({
     try {
       const clip = (await navigator.clipboard.readText()).trim();
       if (clip) {
-        onUrlInputChange(clip);
-        if (/^(https?:\/\/)?[a-z0-9-]+(\.[a-z0-9-]+)+/i.test(clip)) {
-          onExtractUrl(clip);
+        const link = extractLinkInput(clip);
+        if (link) {
+          onUrlInputChange(link);
+          onExtractUrl(link);
           setMobileAddOpen(false);
+        } else {
+          setMobileAddOpen(false);
+          onOpenPasteText(clip);
         }
       }
     } catch {
       mobileInputRef.current?.focus();
     }
   };
+
+  const viewTabs = hasVisuals
+    ? ([
+        { id: "split", label: "Split", icon: Columns2, keyHint: "1" },
+        { id: "visuals", label: "Visuals", icon: ImageIcon, keyHint: "2" },
+        { id: "audio", label: "Audio", icon: Headphones, keyHint: "3" },
+      ] as const)
+    : ([
+        { id: "split", label: "Read", icon: BookOpen, keyHint: "1" },
+        { id: "audio", label: "Focus", icon: Headphones, keyHint: "2" },
+      ] as const);
 
   return (
     <header className="sticky top-0 z-30 shrink-0 border-b border-[var(--border)] bg-[var(--bg)]/92 backdrop-blur-md pt-[env(safe-area-inset-top)]">
@@ -140,7 +168,7 @@ export const TopBar = React.memo(function TopBar({
               ) : (
                 <>
                   <Plus className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  <span className="hidden min-[440px]:inline">New Link</span>
+                  <span className="hidden min-[440px]:inline">New</span>
                 </>
               )}
             </button>
@@ -160,14 +188,13 @@ export const TopBar = React.memo(function TopBar({
             >
               <BookOpen className="ml-1 h-4 w-4 shrink-0 text-[var(--ink-subtle)]" />
               <input
-                type="url"
-                inputMode="url"
+                type="text"
                 enterKeyHint="go"
                 value={urlInput}
                 onChange={(e) => onUrlInputChange(e.target.value)}
                 onFocus={() => setFocused(true)}
                 onBlur={() => setFocused(false)}
-                placeholder="Paste a new article URL (Anthropic, OpenAI, Substack…)"
+                placeholder="Paste a URL or text to read…"
                 className="w-full min-w-0 bg-transparent px-1.5 py-0.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:outline-none"
                 disabled={isExtracting}
               />
@@ -184,11 +211,23 @@ export const TopBar = React.memo(function TopBar({
                 ) : (
                   <>
                     <Sparkles className="h-3.5 w-3.5" />
-                    <span>Read URL</span>
+                    <span>Read</span>
                   </>
                 )}
               </button>
             </form>
+
+            <button
+              type="button"
+              onClick={() => onOpenPasteText()}
+              disabled={isExtracting}
+              className="inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--ink)] transition hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-45 cursor-pointer"
+              title="Paste text to generate voice and read along"
+              aria-label="Paste text"
+            >
+              <FileText className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span className="hidden xl:inline">Paste text</span>
+            </button>
 
             {/* Desktop View Mode Switcher */}
             <div
@@ -196,13 +235,7 @@ export const TopBar = React.memo(function TopBar({
               role="tablist"
               aria-label="Reading view mode"
             >
-              {(
-                [
-                  { id: "split", label: "Split", icon: Columns2, keyHint: "1" },
-                  { id: "visuals", label: "Visuals", icon: ImageIcon, keyHint: "2" },
-                  { id: "audio", label: "Audio", icon: Headphones, keyHint: "3" },
-                ] as const
-              ).map((tab) => {
+              {viewTabs.map((tab) => {
                 const Icon = tab.icon;
                 const active = viewMode === tab.id;
                 return (
@@ -295,21 +328,20 @@ export const TopBar = React.memo(function TopBar({
         </div>
       </div>
 
-      {/* MOBILE Expandable "Import New Link" Tray */}
+      {/* MOBILE Expandable "Import New Link or Text" Tray */}
       {hasArticle && mobileAddOpen && (
-        <div className="sm:hidden border-t border-[var(--border)] bg-[var(--surface)] px-3 py-3 shadow-md">
-          <p className="mb-2 text-[11px] text-[var(--ink-muted)]">
-            Paste any blog or article link from X, Reddit, Anthropic, or OpenAI:
+        <div className="sm:hidden border-t border-[var(--border)] bg-[var(--surface)] px-3 py-3 shadow-md space-y-2.5">
+          <p className="text-[11px] text-[var(--ink-muted)]">
+            Paste a link or tap Paste text to listen to any text:
           </p>
           <form onSubmit={handleSubmit} className="flex items-center gap-2">
             <input
               ref={mobileInputRef}
-              type="url"
-              inputMode="url"
+              type="text"
               enterKeyHint="go"
               value={urlInput}
               onChange={(e) => onUrlInputChange(e.target.value)}
-              placeholder="https://..."
+              placeholder="https://… or paste text"
               className="flex-1 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:border-[var(--accent)] focus:outline-none"
               disabled={isExtracting}
             />
@@ -338,6 +370,18 @@ export const TopBar = React.memo(function TopBar({
               )}
             </button>
           </form>
+          <button
+            type="button"
+            disabled={isExtracting}
+            onClick={() => {
+              setMobileAddOpen(false);
+              onOpenPasteText();
+            }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] py-2 text-xs font-medium text-[var(--ink)] transition hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+          >
+            <FileText className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <span>Paste text instead</span>
+          </button>
         </div>
       )}
     </header>

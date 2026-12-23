@@ -35,8 +35,9 @@ import {
   words,
 } from "@/lib/studio";
 import { collectLink, request } from "@/lib/collect";
+import { extractLinkInput } from "@/lib/input-kind";
 import { figures, jpeg } from "@/lib/source-images";
-import type { ArticleSummary } from "@/types/article";
+import type { ArticleSummary, ExtractedArticle } from "@/types/article";
 import { StudioCover } from "./StudioCover";
 import "./studio.css";
 
@@ -152,8 +153,9 @@ export function HomeLanding(props: Props) {
               Listen to the story <em>behind the charts.</em>
             </h1>
             <p>
-              Paste an article or X thread. Listen to the original words with
-              the figures in view, or share the collected sources as one PDF.
+              Paste a link, X thread, or any text. Listen to the original words
+              with live highlights and figures, or share collected sources as
+              one PDF.
             </p>
             <SignInButton mode="modal">
               <button className="fv-btn primary">
@@ -179,7 +181,10 @@ function Studio({ owner, library = [], onSelectArticle, onRefresh }: Props) {
     { id: string; title: string; status: string }[]
   >([]);
   const [url, setUrl] = useState("");
+  const [inputMode, setInputMode] = useState<"link" | "text">("link");
+  const [noteTitle, setNoteTitle] = useState("");
   const linkInput = useRef<HTMLInputElement>(null);
+  const pasteAreaRef = useRef<HTMLTextAreaElement>(null);
   const [copied, setCopied] = useState("");
   const [more, setMore] = useState(false);
   const [notes, setNotes] = useState("");
@@ -187,7 +192,7 @@ function Studio({ owner, library = [], onSelectArticle, onRefresh }: Props) {
   const [error, warn] = useState("");
   const [storageWarning, setStorageWarning] = useState(false);
   const [share, setShare] = useState<File>();
-  const [dialog, show] = useState<"paste" | "library" | Point | null>(null);
+  const [dialog, show] = useState<"library" | Point | null>(null);
   const [canShare, setCanShare] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const result = useRef<HTMLDivElement>(null);
@@ -331,12 +336,24 @@ function Studio({ owner, library = [], onSelectArticle, onRefresh }: Props) {
     revise({ sources: [...sources, s] });
     show(null);
     setNotes("");
+    setNoteTitle("");
     setUrl("");
   }
   function addLink(id?: string) {
     show(null);
     if (!id) {
-      void importLink(url, book);
+      const trimmed = url.trim();
+      if (!trimmed) return;
+      const link = extractLinkInput(trimmed);
+      if (link) {
+        void importLink(link, book);
+      } else {
+        setInputMode("text");
+        setNotes(trimmed);
+        setUrl("");
+        warn("");
+        requestAnimationFrame(() => pasteAreaRef.current?.focus());
+      }
       return;
     }
     void run("Opening article…", async () => {
@@ -345,6 +362,45 @@ function Studio({ owner, library = [], onSelectArticle, onRefresh }: Props) {
       ).json();
       add(asSource(article));
     });
+  }
+
+  async function importPastedText(openReader: boolean) {
+    const trimmed = notes.trim();
+    if (!trimmed) return;
+    await run("Preparing text for reader…", async () => {
+      const { article } = (await (
+        await request("/api/articles", {
+          text: trimmed,
+          ...(noteTitle.trim() ? { title: noteTitle.trim() } : {}),
+        })
+      ).json()) as { article: ExtractedArticle };
+      onRefresh?.();
+      if (openReader) {
+        setNotes("");
+        setNoteTitle("");
+        setMore(false);
+        onSelectArticle?.(article.id);
+        return;
+      }
+      add(asSource(article));
+      setMore(false);
+      requestAnimationFrame(() =>
+        result.current?.scrollIntoView({ block: "start" }),
+      );
+    });
+  }
+
+  async function pasteIntoNotes() {
+    try {
+      const raw = (await navigator.clipboard.readText()).trim();
+      if (!raw) throw new Error();
+      setNotes(raw);
+      warn("");
+      requestAnimationFrame(() => pasteAreaRef.current?.focus());
+    } catch {
+      warn("Tap inside the text box and paste directly.");
+      pasteAreaRef.current?.focus();
+    }
   }
 
   async function importLink(link: string, draft: Notebook) {
@@ -369,10 +425,18 @@ function Studio({ owner, library = [], onSelectArticle, onRefresh }: Props) {
   async function pasteLink() {
     try {
       const raw = (await navigator.clipboard.readText()).trim();
-      if (!/https?:\/\//i.test(raw)) throw new Error();
-      await importLink(raw, book);
+      if (!raw) throw new Error();
+      const link = extractLinkInput(raw);
+      if (link) {
+        await importLink(link, book);
+      } else {
+        setInputMode("text");
+        setNotes(raw);
+        warn("");
+        requestAnimationFrame(() => pasteAreaRef.current?.focus());
+      }
     } catch {
-      warn("Paste a link in the field above to continue.");
+      warn("Paste a link or switch to Paste text to continue.");
       linkInput.current?.focus();
     }
   }
@@ -427,97 +491,241 @@ function Studio({ owner, library = [], onSelectArticle, onRefresh }: Props) {
       ? dialog
       : null;
   const disabled = !!busy || !ready;
+  const noteWordCount = notes.trim() ? words(notes) : 0;
+  const noteMinutes = noteWordCount
+    ? Math.max(1, Math.round(noteWordCount / 165))
+    : 0;
   const controls = (
     <div className="fv-stack">
       {sources.length < 6 && (
         <>
-          <form
-            className="fv-input"
-            onSubmit={(e) => {
-              e.preventDefault();
-              addLink();
-            }}
+          <div
+            className="fv-mode-tabs"
+            role="tablist"
+            aria-label="Input source type"
           >
-            <Link2 />
-            <input
-              inputMode="url"
-              ref={linkInput}
-              enterKeyHint="go"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              placeholder="Article, X post or PDF link"
-              disabled={disabled}
-              aria-label="Article link"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-            />
             <button
-              className="fv-btn primary"
-              type={url.trim() ? "submit" : "button"}
-              onClick={url.trim() ? undefined : () => void pasteLink()}
+              type="button"
+              role="tab"
+              aria-selected={inputMode === "link"}
               disabled={disabled}
-              aria-label={
-                url.trim() ? "Collect sources" : "Paste and collect a link"
-              }
-            >
-              {url.trim() ? <ArrowRight /> : <ClipboardPaste />}
-            </button>
-          </form>
-          <div className="fv-options">
-            <input
-              hidden
-              ref={input}
-              type="file"
-              accept="application/pdf,.pdf,image/png,image/jpeg,image/webp"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                if (f?.type.startsWith("image/"))
-                  void run("Reading image…", async () => {
-                    const url = URL.createObjectURL(f);
-                    try {
-                      add({
-                        title: f.name,
-                        pages: [
-                          {
-                            text: "",
-                            image: await jpeg(url, 1800),
-                            caption: f.name,
-                          },
-                        ],
-                      });
-                    } finally {
-                      URL.revokeObjectURL(url);
-                    }
-                  });
-                else if (f)
-                  void run("Reading PDF pages…", async () =>
-                    add(await (await import("@/lib/pdf-source")).readPdf(f)),
-                  );
+              onClick={() => {
+                setInputMode("link");
+                warn("");
               }}
-            />
-            <button disabled={disabled} onClick={() => input.current?.click()}>
-              <FileUp />
-              PDF or image
+            >
+              <Link2 />
+              Link
             </button>
-            <button disabled={disabled} onClick={() => show("paste")}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inputMode === "text"}
+              disabled={disabled}
+              onClick={() => {
+                setInputMode("text");
+                warn("");
+                requestAnimationFrame(() => pasteAreaRef.current?.focus());
+              }}
+            >
               <Text />
-              Text
+              Paste text
             </button>
-            {!!library.length && (
-              <button disabled={disabled} onClick={() => show("library")}>
-                <Library />
-                Saved
-              </button>
-            )}
           </div>
+          {inputMode === "link" ? (
+            <>
+              <form
+                className="fv-input"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  addLink();
+                }}
+              >
+                <Link2 />
+                <input
+                  type="text"
+                  ref={linkInput}
+                  enterKeyHint="go"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  placeholder="Article, X post, PDF link, or paste text"
+                  disabled={disabled}
+                  aria-label="Article link or text"
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                />
+                <button
+                  className="fv-btn primary"
+                  type={url.trim() ? "submit" : "button"}
+                  onClick={url.trim() ? undefined : () => void pasteLink()}
+                  disabled={disabled}
+                  aria-label={
+                    url.trim()
+                      ? "Collect sources"
+                      : "Paste from clipboard"
+                  }
+                >
+                  {url.trim() ? <ArrowRight /> : <ClipboardPaste />}
+                </button>
+              </form>
+              <div className="fv-options">
+                <input
+                  hidden
+                  ref={input}
+                  type="file"
+                  accept="application/pdf,.pdf,image/png,image/jpeg,image/webp"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (f?.type.startsWith("image/"))
+                      void run("Reading image…", async () => {
+                        const url = URL.createObjectURL(f);
+                        try {
+                          add({
+                            title: f.name,
+                            pages: [
+                              {
+                                text: "",
+                                image: await jpeg(url, 1800),
+                                caption: f.name,
+                              },
+                            ],
+                          });
+                        } finally {
+                          URL.revokeObjectURL(url);
+                        }
+                      });
+                    else if (f)
+                      void run("Reading PDF pages…", async () =>
+                        add(await (await import("@/lib/pdf-source")).readPdf(f)),
+                      );
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => input.current?.click()}
+                >
+                  <FileUp />
+                  PDF or image
+                </button>
+                {!!library.length && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => show("library")}
+                  >
+                    <Library />
+                    Saved
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="fv-paste-composer">
+              <div className="fv-input fv-title-input">
+                <FileText />
+                <input
+                  type="text"
+                  maxLength={140}
+                  placeholder="Title (optional — auto-detected)"
+                  aria-label="Title (optional)"
+                  disabled={disabled}
+                  value={noteTitle}
+                  onChange={(e) => setNoteTitle(e.target.value)}
+                />
+              </div>
+              <textarea
+                ref={pasteAreaRef}
+                className="fv-paste-area"
+                placeholder="Paste any article, essay, email, transcript, or notes to generate voice and read along…"
+                aria-label="Text to read aloud"
+                disabled={disabled}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                maxLength={180000}
+              />
+              <div className="fv-between fv-paste-meta">
+                <small className="tabular-nums">
+                  {noteWordCount > 0
+                    ? `${noteWordCount.toLocaleString()} words · ~${noteMinutes} min listen`
+                    : "Paragraphs, headings & quotes supported"}
+                </small>
+                <div className="fv-paste-tools">
+                  {notes && (
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => {
+                        setNotes("");
+                        setNoteTitle("");
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => void pasteIntoNotes()}
+                  >
+                    <ClipboardPaste />
+                    Paste
+                  </button>
+                </div>
+              </div>
+              <div className="fv-paste-actions">
+                <button
+                  type="button"
+                  disabled={disabled || !notes.trim()}
+                  className="fv-btn primary"
+                  onClick={() =>
+                    void importPastedText(sources.length === 0)
+                  }
+                >
+                  {sources.length === 0 ? (
+                    <>
+                      <Headphones />
+                      Open reader
+                    </>
+                  ) : (
+                    <>
+                      <Plus />
+                      Add text source
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled || !notes.trim()}
+                  className="fv-btn"
+                  onClick={() =>
+                    void importPastedText(sources.length > 0)
+                  }
+                >
+                  {sources.length === 0 ? (
+                    <>
+                      <Plus />
+                      Add to sources
+                    </>
+                  ) : (
+                    <>
+                      <Headphones />
+                      Open reader
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
         </>
       )}
       {!sources.length && (
         <small>
-          Paste a link or share it to Folio Voice from another app. For X
-          threads, Folio sends the public post ID to FxEmbed.
+          {inputMode === "text"
+            ? "Saved to your library with chapters, Gemini or Device voice, and live word-by-word highlights."
+            : "Paste a link, switch to Paste text, or share to Folio Voice from another app."}
         </small>
       )}
     </div>
@@ -563,7 +771,9 @@ function Studio({ owner, library = [], onSelectArticle, onRefresh }: Props) {
         <section className="fv-panel fv-stack">
           {primary && (
             <>
-              <div className="fv-label">Original article</div>
+              <div className="fv-label">
+                {primary.url ? "Original article" : "Pasted text"}
+              </div>
               <h2>{primary.title}</h2>
               <button
                 className="fv-btn primary"
@@ -690,7 +900,7 @@ function Studio({ owner, library = [], onSelectArticle, onRefresh }: Props) {
               const count = figures([s]).size;
               return (
                 <div className="fv-row fv-item" key={i}>
-                  {s.articleId ? <Globe /> : <FileText />}
+                  {s.url ? <Globe /> : <FileText />}
                   <button
                     className="fv-name"
                     onClick={() => show({ source: i + 1, page: 1, text: "" })}
@@ -700,10 +910,15 @@ function Studio({ owner, library = [], onSelectArticle, onRefresh }: Props) {
                       {words(
                         s.pages.map((p) => p.text).join(" "),
                       ).toLocaleString()}{" "}
-                      words ·{" "}
+                      words
                       {isPdf(s)
-                        ? s.pages.length + " pages"
-                        : count + " " + (count === 1 ? "image" : "images")}
+                        ? " · " + s.pages.length + " pages"
+                        : count > 0
+                          ? " · " +
+                            count +
+                            " " +
+                            (count === 1 ? "image" : "images")
+                          : ""}
                     </small>
                   </button>
                   {isPdf(s) && (s.file || s.pdfUrl) && (
@@ -833,8 +1048,10 @@ function Studio({ owner, library = [], onSelectArticle, onRefresh }: Props) {
                 >
                   <b>{a.title}</b>
                   <small>
-                    {a.domain} · {a.estimatedMinutes} min · {a.visualCount}{" "}
-                    figures
+                    {a.domain} · {a.estimatedMinutes} min ·{" "}
+                    {a.visualCount > 0
+                      ? `${a.visualCount} ${a.visualCount === 1 ? "figure" : "figures"}`
+                      : `${a.wordCount.toLocaleString()} words`}
                   </small>
                 </button>
                 <button
@@ -853,28 +1070,6 @@ function Studio({ owner, library = [], onSelectArticle, onRefresh }: Props) {
           <Check />
           Sources saved in this browser
         </small>
-      )}
-      {dialog === "paste" && (
-        <Sheet title="Paste text" close={() => show(null)}>
-          <textarea
-            placeholder="Article text or your notes"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            maxLength={180000}
-          />
-          <button
-            disabled={!notes.trim()}
-            className="fv-btn primary"
-            onClick={() =>
-              add({
-                title: notes.trim().slice(0, 65),
-                pages: [{ text: notes.trim() }],
-              })
-            }
-          >
-            Add text
-          </button>
-        </Sheet>
       )}
       {dialog === "library" && (
         <Sheet title="Saved articles" close={() => show(null)}>

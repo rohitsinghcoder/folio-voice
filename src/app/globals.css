@@ -37,8 +37,8 @@
   --accent-ink: #faf9f5;
   --accent-soft: rgba(212, 120, 90, 0.17);
   --accent-ring: rgba(212, 120, 90, 0.3);
-  --word-active-bg: rgba(212, 120, 90, 0.26);
-  --word-active-ink: #f4f1e8;
+  --word-active-bg: rgba(212, 120, 90, 0.36);
+  --word-active-ink: #fffaf2;
   --block-active-bg: #2e2e2b;
 }
 
@@ -66,6 +66,16 @@
   a,
   input[type="range"] {
     touch-action: manipulation;
+  }
+
+  ::selection {
+    background: var(--accent-soft);
+    color: var(--ink);
+  }
+
+  input,
+  textarea {
+    caret-color: var(--accent);
   }
 }
 

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import {
+  BookOpen,
   ChevronDown,
   ChevronUp,
   Columns2,
@@ -25,14 +26,20 @@ import type {
 
 const PLAYBACK_RATES = [0.85, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0];
 
-const VIEW_TABS = [
+const VISUAL_VIEW_TABS = [
   { id: "split", label: "Split", icon: Columns2 },
   { id: "visuals", label: "Visuals", icon: ImageIcon },
   { id: "audio", label: "Audio", icon: Headphones },
 ] as const;
 
+const TEXT_VIEW_TABS = [
+  { id: "split", label: "Read", icon: BookOpen },
+  { id: "audio", label: "Focus", icon: Headphones },
+] as const;
+
 interface PlayerDockProps {
   article: ExtractedArticle;
+  hasVisuals?: boolean;
   activeSectionIndex: number;
   currentSectionAudio: SectionAudioData | null;
   isPlaying: boolean;
@@ -67,6 +74,7 @@ function formatTime(sec: number): string {
 
 export function PlayerDock({
   article,
+  hasVisuals = true,
   activeSectionIndex,
   currentSectionAudio,
   isPlaying,
@@ -243,13 +251,15 @@ export function PlayerDock({
     }
   };
 
+  const viewTabs = hasVisuals ? VISUAL_VIEW_TABS : TEXT_VIEW_TABS;
+
   const renderCompactModePills = () => (
     <div
       className="inline-flex shrink-0 items-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] dark:bg-[#1f1f1d] p-0.5"
       role="tablist"
       aria-label="Mobile view mode"
     >
-      {VIEW_TABS.map((tab) => {
+      {viewTabs.map((tab) => {
         const Icon = tab.icon;
         const active = viewMode === tab.id;
         return (

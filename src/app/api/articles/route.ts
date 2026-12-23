@@ -8,6 +8,7 @@ import {
   normalizeUrl,
 } from "@/lib/cache";
 import { extractArticleFromUrl } from "@/lib/extractor";
+import { createArticleFromText } from "@/lib/text-article";
 import { assertSafePublicUrlWithDns } from "@/lib/url-safety-server";
 
 export const runtime = "nodejs";
@@ -36,12 +37,38 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json()) as {
       url?: string;
+      text?: string;
+      title?: string;
       forceRefresh?: boolean;
     };
+
     const rawUrl = body?.url?.trim();
+    const rawText = typeof body?.text === "string" ? body.text : undefined;
+
+    if (!rawUrl && rawText !== undefined) {
+      try {
+        const article = await createArticleFromText({
+          text: rawText,
+          title: typeof body.title === "string" ? body.title : undefined,
+          userId: authResult.user.userId,
+        });
+        return NextResponse.json({ article });
+      } catch (err) {
+        return NextResponse.json(
+          {
+            error:
+              err instanceof Error
+                ? err.message
+                : "Please paste readable text to continue.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     if (!rawUrl) {
       return NextResponse.json(
-        { error: "Please provide a valid URL." },
+        { error: "Please provide a valid URL or pasted text." },
         { status: 400 }
       );
     }

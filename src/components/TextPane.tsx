@@ -2,11 +2,13 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlignCenter,
   ArrowDownCircle,
   CheckCircle2,
   ExternalLink,
   Image as ImageIcon,
   Loader2,
+  Maximize2,
   Play,
   Volume2,
 } from "lucide-react";
@@ -17,7 +19,12 @@ import type {
   ExtractedArticle,
   SectionAudioData,
 } from "@/types/article";
+import { isHttpUrl } from "@/lib/input-kind";
 import { findNearestWordIndex } from "@/lib/word-hit";
+
+type TextScale = "normal" | "large" | "xl";
+
+const TEXT_SCALE_ORDER: TextScale[] = ["normal", "large", "xl"];
 
 interface TextPaneProps {
   article: ExtractedArticle;
@@ -34,6 +41,7 @@ interface TextPaneProps {
   onSelectSection: (sectionIndex: number) => void;
   onSelectVisual: (visualId: string) => void;
   showInlineVisualChips: boolean;
+  isWideCanvas?: boolean;
 }
 
 const EMPTY_WORDS: string[] = [];
@@ -44,13 +52,14 @@ interface MemoBlockRowProps {
   isByline: boolean;
   isActiveBlock: boolean;
   isUpcomingBlock: boolean;
+  isPlaying: boolean;
   activeWordIndex: number | null;
   upcomingWordIndex: number | null;
+  textScale: TextScale;
+  isWideCanvas: boolean;
   anchoredVisuals?: ArticleVisual[];
   showInlineVisualChips: boolean;
   onRegisterBlockRef: (id: string, el: HTMLElement | null) => void;
-  onRegisterActiveWord: (el: HTMLSpanElement | null) => void;
-  onRegisterUpcomingWord: (el: HTMLSpanElement | null) => void;
   onClickBlock: (block: ArticleBlock, wordIndex?: number) => void;
   onSelectVisual: (visualId: string) => void;
 }
@@ -65,47 +74,81 @@ const ArticleBlockRow = React.memo(function ArticleBlockRow({
   isByline,
   isActiveBlock,
   isUpcomingBlock,
+  isPlaying,
   activeWordIndex,
   upcomingWordIndex,
+  textScale,
+  isWideCanvas,
   anchoredVisuals,
   showInlineVisualChips,
   onRegisterBlockRef,
-  onRegisterActiveWord,
-  onRegisterUpcomingWord,
   onClickBlock,
   onSelectVisual,
 }: MemoBlockRowProps) {
+  const bodySizeClass =
+    textScale === "xl"
+      ? isWideCanvas
+        ? "text-[20px] sm:text-[23px] lg:text-[26px] leading-[1.74]"
+        : "text-[20px] sm:text-[22px] leading-[1.74]"
+      : textScale === "large"
+        ? isWideCanvas
+          ? "text-[18.5px] sm:text-[20.5px] lg:text-[23px] leading-[1.76]"
+          : "text-[18.5px] sm:text-[20px] leading-[1.76]"
+        : isWideCanvas
+          ? "text-[17px] sm:text-[18.5px] lg:text-[20.5px] leading-[1.76]"
+          : "text-[17px] sm:text-[18px] leading-[1.72] sm:leading-[1.78]";
+
+  const h1SizeClass =
+    textScale === "xl"
+      ? "text-[30px] sm:text-[40px] lg:text-[44px]"
+      : textScale === "large"
+        ? "text-[28px] sm:text-[37px] lg:text-[40px]"
+        : isWideCanvas
+          ? "text-[26px] sm:text-[35px] lg:text-[38px]"
+          : "text-[26px] sm:text-[34px]";
+
+  const h2SizeClass =
+    textScale === "xl"
+      ? "text-[24px] sm:text-[28px] lg:text-[31px]"
+      : textScale === "large"
+        ? "text-[22px] sm:text-[26px] lg:text-[28px]"
+        : isWideCanvas
+          ? "text-[21px] sm:text-[25px] lg:text-[26px]"
+          : "text-[21px] sm:text-2xl";
+
   const renderWords = () =>
     words.map((word, wIdx) => {
       const isSpokenWord = activeWordIndex === wIdx;
       const isPastWord = activeWordIndex !== null && wIdx < activeWordIndex;
+      const isFutureInActive =
+        isActiveBlock &&
+        isPlaying &&
+        activeWordIndex !== null &&
+        wIdx > activeWordIndex;
       const isUpcomingWord = upcomingWordIndex === wIdx;
 
       return (
         <React.Fragment key={wIdx}>
           <span
             data-word-idx={wIdx}
-            ref={
-              isSpokenWord
-                ? onRegisterActiveWord
-                : isUpcomingWord
-                ? onRegisterUpcomingWord
-                : undefined
-            }
+            data-active-word={isSpokenWord ? "1" : undefined}
+            data-upcoming-word={isUpcomingWord ? "1" : undefined}
             onClick={(e) => {
               const sel = window.getSelection()?.toString().trim();
               if (sel) return;
               e.stopPropagation();
               onClickBlock(block, wIdx);
             }}
-            className={`rounded-[3px] py-[2px] transition-colors duration-75 cursor-pointer hover:bg-[var(--accent-soft)]/70 ${
+            className={`rounded-[4px] py-[2px] transition-colors duration-75 cursor-pointer hover:bg-[var(--accent-soft)]/70 ${
               isSpokenWord
-                ? "bg-[var(--word-active-bg)] text-[var(--word-active-ink)] shadow-[0_0_0_2px_var(--word-active-bg),0_2px_0_0_var(--accent)]"
+                ? "bg-[var(--word-active-bg)] text-[var(--word-active-ink)] shadow-[0_0_0_2.5px_var(--word-active-bg),0_2px_0_0_var(--accent)]"
                 : isUpcomingWord
-                ? "bg-[var(--accent-soft)]/55 shadow-[0_0_0_1.5px_var(--accent-soft),0_1.5px_0_0_var(--accent)]"
-                : isPastWord
-                ? "text-[var(--ink)]"
-                : ""
+                  ? "bg-[var(--accent-soft)]/55 shadow-[0_0_0_1.5px_var(--accent-soft),0_1.5px_0_0_var(--accent)]"
+                  : isPastWord
+                    ? "text-[var(--ink)]"
+                    : isFutureInActive
+                      ? "text-[var(--ink)]/72"
+                      : ""
             }`}
           >
             {word}
@@ -129,27 +172,19 @@ const ArticleBlockRow = React.memo(function ArticleBlockRow({
           );
           onClickBlock(block, nearest);
         }}
-        className={`group relative rounded-xl px-3.5 py-2.5 -mx-3.5 transition-all duration-200 ${
+        className={`group relative rounded-2xl px-4 py-3 -mx-4 transition-all duration-200 ${
           isActiveBlock
-            ? "bg-[var(--block-active-bg)] ring-1 ring-[var(--accent)]/25 dark:ring-white/[0.08]"
+            ? "bg-[var(--block-active-bg)] ring-1 ring-[var(--accent)]/30 dark:ring-[var(--accent)]/25"
             : isUpcomingBlock
-            ? "bg-[var(--accent-soft)]/12"
-            : "hover:bg-[var(--surface-muted)]/60"
+              ? "bg-[var(--accent-soft)]/14"
+              : isPlaying
+                ? "opacity-80 hover:opacity-100 hover:bg-[var(--surface-muted)]/60"
+                : "hover:bg-[var(--surface-muted)]/60"
         }`}
       >
-        <span
-          className={`absolute left-0 top-3 bottom-3 w-[3px] rounded-full transition-opacity ${
-            isActiveBlock
-              ? "bg-[var(--accent)] opacity-100"
-              : isUpcomingBlock
-              ? "bg-[var(--accent)]/40 opacity-100"
-              : "bg-[var(--border-strong)] opacity-0 group-hover:opacity-60"
-          }`}
-        />
-
         {!isActiveBlock && (
           <span
-            className="pointer-events-none absolute -left-5 top-3.5 hidden lg:flex h-5 w-5 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--accent)] opacity-0 shadow-xs ring-1 ring-[var(--border)] transition group-hover:opacity-100"
+            className="pointer-events-none absolute -left-6 top-4 hidden lg:flex h-5 w-5 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--accent)] opacity-0 shadow-xs ring-1 ring-[var(--border)] transition group-hover:opacity-100"
             aria-hidden="true"
           >
             <Play className="h-2.5 w-2.5 fill-current ml-0.5" />
@@ -157,27 +192,31 @@ const ArticleBlockRow = React.memo(function ArticleBlockRow({
         )}
 
         {block.type === "heading" && block.level === 1 && (
-          <h1 className="font-serif text-[26px] sm:text-[34px] font-semibold leading-[1.18] tracking-tight text-[var(--ink)]">
+          <h1
+            className={`font-serif ${h1SizeClass} font-semibold leading-[1.16] tracking-tight text-balance text-[var(--ink)]`}
+          >
             {renderWords()}
           </h1>
         )}
 
         {block.type === "heading" && block.level === 2 && (
-          <h2 className="mt-3 sm:mt-4 font-serif text-[21px] sm:text-2xl font-semibold leading-snug tracking-tight text-[var(--ink)]">
+          <h2
+            className={`mt-4 sm:mt-5 font-serif ${h2SizeClass} font-semibold leading-snug tracking-tight text-balance text-[var(--ink)]`}
+          >
             {renderWords()}
           </h2>
         )}
 
         {block.type === "heading" &&
           (block.level === 3 || block.level === 4) && (
-            <h3 className="mt-2 font-serif text-lg sm:text-xl font-medium leading-snug text-[var(--ink)]">
+            <h3 className="mt-3 font-serif text-lg sm:text-xl lg:text-2xl font-medium leading-snug text-[var(--ink)]">
               {renderWords()}
             </h3>
           )}
 
         {block.type === "paragraph" && (
           <p
-            className={`font-serif text-[17px] sm:text-[18px] leading-[1.72] sm:leading-[1.78] ${
+            className={`font-serif ${bodySizeClass} ${
               isByline
                 ? "italic text-[var(--ink-muted)] text-[15.5px] sm:text-[16.5px]"
                 : "text-[var(--ink)]"
@@ -188,14 +227,18 @@ const ArticleBlockRow = React.memo(function ArticleBlockRow({
         )}
 
         {block.type === "quote" && (
-          <blockquote className="border-l-2 border-[var(--accent)]/60 pl-4 font-serif text-[17px] sm:text-[17.5px] italic leading-[1.75] text-[var(--ink-muted)]">
+          <blockquote
+            className={`rounded-xl bg-[var(--surface-muted)]/55 px-5 py-3.5 font-serif ${bodySizeClass} italic text-[var(--ink-muted)]`}
+          >
             {renderWords()}
           </blockquote>
         )}
 
         {block.type === "list-item" && (
-          <div className="flex items-start gap-3 font-serif text-[17px] sm:text-[17.5px] leading-[1.72] sm:leading-[1.75] text-[var(--ink)]">
-            <span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" />
+          <div
+            className={`flex items-start gap-3 font-serif ${bodySizeClass} text-[var(--ink)]`}
+          >
+            <span className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" />
             <p className="m-0">{renderWords()}</p>
           </div>
         )}
@@ -345,15 +388,57 @@ export const TextPane = React.memo(function TextPane({
   onSelectSection,
   onSelectVisual,
   showInlineVisualChips,
+  isWideCanvas = false,
 }: TextPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const blockRefs = useRef<Record<string, HTMLElement | null>>({});
-  const activeWordRef = useRef<HTMLSpanElement | null>(null);
-  const upcomingWordRef = useRef<HTMLSpanElement | null>(null);
   const userScrolledRef = useRef(false);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastScrollTargetRef = useRef<number | null>(null);
   const [showResumeFollow, setShowResumeFollow] = useState(false);
+  const [textScale, setTextScale] = useState<TextScale>("normal");
+  const [wideLayout, setWideLayout] = useState(true);
+
+  useEffect(() => {
+    try {
+      const savedScale = window.localStorage.getItem("folio-text-scale");
+      if (
+        savedScale === "normal" ||
+        savedScale === "large" ||
+        savedScale === "xl"
+      ) {
+        setTextScale(savedScale);
+      }
+      const savedWide = window.localStorage.getItem("folio-wide-layout");
+      if (savedWide === "0" || savedWide === "1") {
+        setWideLayout(savedWide === "1");
+      }
+    } catch {}
+  }, []);
+
+  const stepTextScale = useCallback((delta: -1 | 1) => {
+    setTextScale((prev) => {
+      const idx = TEXT_SCALE_ORDER.indexOf(prev);
+      const next =
+        TEXT_SCALE_ORDER[
+          Math.max(0, Math.min(TEXT_SCALE_ORDER.length - 1, idx + delta))
+        ];
+      try {
+        window.localStorage.setItem("folio-text-scale", next);
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const toggleWideLayout = useCallback(() => {
+    setWideLayout((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("folio-wide-layout", next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  }, []);
 
   // Pre-split all block words ONCE per article load (zero regex splitting during playback!)
   const wordsByBlockId = useMemo(() => {
@@ -378,14 +463,6 @@ export const TextPane = React.memo(function TextPane({
     blockRefs.current[id] = el;
   }, []);
 
-  const registerActiveWord = useCallback((el: HTMLSpanElement | null) => {
-    if (el) activeWordRef.current = el;
-  }, []);
-
-  const registerUpcomingWord = useCallback((el: HTMLSpanElement | null) => {
-    if (el) upcomingWordRef.current = el;
-  }, []);
-
   const handleRowClick = useCallback(
     (block: ArticleBlock, wordIndex?: number) => {
       userScrolledRef.current = false;
@@ -402,8 +479,10 @@ export const TextPane = React.memo(function TextPane({
       if (!container) return;
 
       const targetEl: HTMLElement | null =
-        (upcomingBlockId ? upcomingWordRef.current : null) ||
-        activeWordRef.current ||
+        (upcomingBlockId
+          ? container.querySelector<HTMLElement>('[data-upcoming-word="1"]')
+          : null) ||
+        container.querySelector<HTMLElement>('[data-active-word="1"]') ||
         (activeBlockId ? blockRefs.current[activeBlockId] : null);
 
       if (!targetEl) return;
@@ -414,9 +493,9 @@ export const TextPane = React.memo(function TextPane({
       if (visibleHeight <= 0) return;
 
       const relTop = eRect.top - cRect.top;
-      const idealY = Math.round(visibleHeight * 0.26);
-      const upperComfort = visibleHeight * 0.12;
-      const lowerComfort = visibleHeight * 0.38;
+      const idealY = Math.round(visibleHeight * 0.3);
+      const upperComfort = visibleHeight * 0.14;
+      const lowerComfort = visibleHeight * 0.44;
 
       const outsideComfortBand =
         forceImmediate || relTop > lowerComfort || relTop < upperComfort;
@@ -452,6 +531,7 @@ export const TextPane = React.memo(function TextPane({
     if (userScrolledRef.current) return;
     scrollTargetIntoReadingZone(false);
   }, [
+    activeSectionIndex,
     activeBlockId,
     activeWordIndexInBlock,
     upcomingBlockId,
@@ -539,40 +619,116 @@ export const TextPane = React.memo(function TextPane({
     });
   }, [article.publishedAt]);
 
+  const hasOriginalUrl = isHttpUrl(article.url);
+  const contentWidthClass = isWideCanvas
+    ? wideLayout
+      ? "max-w-[min(1040px,100%)]"
+      : "max-w-[68ch]"
+    : "max-w-[66ch]";
+
   return (
     <div className="relative flex h-full flex-col overflow-hidden">
       <div
         ref={containerRef}
-        className="reader-scroll flex-1 overflow-y-auto overscroll-y-contain px-4 py-5 sm:px-10 sm:py-8 lg:px-12 pb-32"
+        className={`reader-scroll flex-1 overflow-y-auto overscroll-y-contain pb-36 ${
+          isWideCanvas
+            ? "px-4 py-5 sm:px-8 sm:py-8 lg:px-14 xl:px-20"
+            : "px-4 py-5 sm:px-10 sm:py-8 lg:px-12"
+        }`}
       >
-        <div className="mx-auto max-w-[66ch]">
+        <div className={`mx-auto transition-[max-width] duration-200 ${contentWidthClass}`}>
           {/* Editorial Meta Header */}
-          <div className="mb-5 sm:mb-6 flex flex-wrap items-center gap-2 text-xs text-[var(--ink-muted)]">
-            <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--ink)]">
-              {article.domain}
-            </span>
-            {formattedDate && (
-              <>
-                <span className="text-[var(--ink-subtle)]">·</span>
-                <span>{formattedDate}</span>
-              </>
-            )}
-            <span className="text-[var(--ink-subtle)]">·</span>
-            <span>{article.estimatedMinutes} min listen</span>
-            <span className="text-[var(--ink-subtle)]">·</span>
-            <span>
-              {article.visuals.length}{" "}
-              {article.visuals.length === 1 ? "visual" : "visuals"}
-            </span>
-            <a
-              href={article.url}
-              target="_blank"
-              rel="noreferrer"
-              className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-muted)] hover:text-[var(--accent)] transition"
-            >
-              <span>Original</span>
-              <ExternalLink className="h-3 w-3" />
-            </a>
+          <div className="mb-5 sm:mb-7 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/75 pb-3.5 text-xs text-[var(--ink-muted)]">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--ink)]">
+                {article.domain}
+              </span>
+              {formattedDate && (
+                <>
+                  <span className="text-[var(--ink-subtle)]">·</span>
+                  <span>{formattedDate}</span>
+                </>
+              )}
+              <span className="text-[var(--ink-subtle)]">·</span>
+              <span className="tabular-nums">
+                {article.estimatedMinutes} min listen
+              </span>
+              <span className="text-[var(--ink-subtle)]">·</span>
+              <span className="tabular-nums">
+                {article.visuals.length > 0
+                  ? `${article.visuals.length} ${article.visuals.length === 1 ? "visual" : "visuals"}`
+                  : `${article.wordCount.toLocaleString()} words`}
+              </span>
+              {hasOriginalUrl && (
+                <>
+                  <span className="text-[var(--ink-subtle)]">·</span>
+                  <a
+                    href={article.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-muted)] hover:text-[var(--accent)] transition"
+                  >
+                    <span>Original</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div
+                className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-0.5"
+                role="group"
+                aria-label="Text size"
+              >
+                <button
+                  type="button"
+                  onClick={() => stepTextScale(-1)}
+                  disabled={textScale === "normal"}
+                  className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-muted)] transition hover:text-[var(--ink)] disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                  title="Smaller text"
+                  aria-label="Decrease text size"
+                >
+                  A-
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stepTextScale(1)}
+                  disabled={textScale === "xl"}
+                  className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-muted)] transition hover:text-[var(--ink)] disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                  title="Larger text"
+                  aria-label="Increase text size"
+                >
+                  A+
+                </button>
+              </div>
+
+              {isWideCanvas && (
+                <button
+                  type="button"
+                  onClick={toggleWideLayout}
+                  className="hidden lg:inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--ink)] cursor-pointer"
+                  title={
+                    wideLayout
+                      ? "Switch to focused book column"
+                      : "Expand to wide reading screen"
+                  }
+                  aria-pressed={wideLayout}
+                >
+                  {wideLayout ? (
+                    <>
+                      <AlignCenter className="h-3 w-3 text-[var(--accent)]" />
+                      <span>Focused</span>
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="h-3 w-3 text-[var(--accent)]" />
+                      <span>Wide</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Memoized 120fps Horizontal Chapter Navigation Pills */}
@@ -588,7 +744,7 @@ export const TextPane = React.memo(function TextPane({
           )}
 
           {/* Memoized Article Blocks */}
-          <article className="space-y-4">
+          <article className="space-y-4 sm:space-y-5">
             {article.blocks.map((block) => {
               const isActiveBlock = block.id === activeBlockId;
               const isUpcomingBlock =
@@ -606,6 +762,7 @@ export const TextPane = React.memo(function TextPane({
                   }
                   isActiveBlock={isActiveBlock}
                   isUpcomingBlock={isUpcomingBlock}
+                  isPlaying={isPlaying}
                   activeWordIndex={
                     isActiveBlock ? activeWordIndexInBlock : null
                   }
@@ -614,11 +771,11 @@ export const TextPane = React.memo(function TextPane({
                       ? upcomingWordIndexInBlock
                       : null
                   }
+                  textScale={textScale}
+                  isWideCanvas={isWideCanvas}
                   anchoredVisuals={visualsByAnchor.get(block.index)}
                   showInlineVisualChips={showInlineVisualChips}
                   onRegisterBlockRef={registerBlockRef}
-                  onRegisterActiveWord={registerActiveWord}
-                  onRegisterUpcomingWord={registerUpcomingWord}
                   onClickBlock={handleRowClick}
                   onSelectVisual={onSelectVisual}
                 />

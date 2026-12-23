@@ -169,6 +169,54 @@ export function useArticleLibrary({
     [refreshLibrary]
   );
 
+  const createFromText = useCallback(
+    async (
+      rawText: string,
+      title?: string
+    ): Promise<ExtractedArticle | null> => {
+      setErrorMsg(null);
+      setNotFound(false);
+      setIsExtracting(true);
+      setStatusMessage("Formatting pasted text for reading…");
+
+      try {
+        const res = await fetch("/api/articles", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: rawText,
+            ...(title?.trim() ? { title: title.trim() } : {}),
+          }),
+        });
+        const data = await res.json();
+        if (res.status === 403) {
+          setAccessDeniedMessage(
+            data.error || "Your account is not on the invite allowlist."
+          );
+          return null;
+        }
+        if (!res.ok) {
+          throw new Error(data.error || "Could not prepare pasted text");
+        }
+        const created = data.article as ExtractedArticle;
+        setArticle(created);
+        setUrlInput("");
+        setStatusMessage(null);
+        refreshLibrary();
+        return created;
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Could not load pasted text"
+        );
+        setStatusMessage(null);
+        return null;
+      } finally {
+        setIsExtracting(false);
+      }
+    },
+    [refreshLibrary]
+  );
+
   const deleteArticleById = useCallback(
     async (id: string): Promise<ArticleSummary[]> => {
       await fetch(`/api/articles/${encodeURIComponent(id)}`, {
@@ -221,6 +269,7 @@ export function useArticleLibrary({
     refreshLibrary,
     fetchArticleById,
     extractUrl,
+    createFromText,
     deleteArticleById,
     toggleBookmark,
   };

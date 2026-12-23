@@ -30,6 +30,14 @@ export default async function ShareTargetPage({
   const sp = await searchParams;
   const sharedUrl = extractFirstUrl(sp.url, sp.text, sp.title);
   const rawTitle = Array.isArray(sp.title) ? sp.title[0] : sp.title;
+  const rawText = Array.isArray(sp.text) ? sp.text[0] : sp.text;
+  const sharedText = !sharedUrl && rawText?.trim() ? rawText.trim() : null;
 
-  return <ShareImportClient sharedUrl={sharedUrl} sharedTitle={rawTitle} />;
+  return (
+    <ShareImportClient
+      sharedUrl={sharedUrl}
+      sharedText={sharedText}
+      sharedTitle={rawTitle}
+    />
+  );
 }
