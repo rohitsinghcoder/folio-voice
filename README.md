@@ -4,6 +4,23 @@
 
 A mobile article reader. Listen to the original text with synchronized figures or collect sources for another app.
 
+<p align="center">
+  <img src="docs/screens/cover.webp" width="820" alt="Folio Voice on Android">
+</p>
+
+The reader previews use an example article about sound waves with a sample playback position. The chart and highlighted paragraph follow the same passage.
+
+<details>
+<summary>View 4 screenshots</summary>
+
+<p align="center">
+  <a href="docs/screens/reader-desktop.webp"><img src="docs/screens/reader-desktop.webp" width="92%" alt="Split reader with synchronized chart"></a>
+  <a href="docs/screens/reader-mobile.webp"><img src="docs/screens/reader-mobile.webp" width="30%" alt="Mobile reader"></a>
+  <a href="docs/screens/folioapp.webp"><img src="docs/screens/folioapp.webp" width="30%" alt="Light theme"></a>
+  <a href="docs/screens/folio-dark.webp"><img src="docs/screens/folio-dark.webp" width="30%" alt="Dark theme"></a>
+</p>
+</details>
+
 ## Reading and sharing
 
 1. Paste a website, paper or public X link. On phones with Web Share Target support you can also share a URL to the installed app.
