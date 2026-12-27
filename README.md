@@ -5,21 +5,37 @@
 A mobile article reader. Listen to the original text with synchronized figures or collect sources for another app.
 
 <p align="center">
-  <img src="docs/screens/cover.webp" width="820" alt="Folio Voice on Android">
+  <a href="docs/screens/cover.webp">
+    <img src="docs/screens/cover.webp" width="720" alt="Folio Voice visual article reader on mobile with synced audio waveform preview">
+  </a>
 </p>
 
-The reader previews use an example article about sound waves with a sample playback position. The chart and highlighted paragraph follow the same passage.
+The reader previews use an example article about sound waves with a sample playback position. The chart and highlighted paragraph follow the same passage. The hosted preview is invite-only.
 
-<details>
-<summary>View 4 screenshots</summary>
+<table>
+  <tr>
+    <td colspan="3" align="center" valign="top">
+      <a href="docs/screens/reader-desktop.webp"><img src="docs/screens/reader-desktop.webp" width="680" alt="Folio Voice desktop split reader showing a sample article about sound waves with highlighted spoken word, synchronized sine-wave chart, and Gemini or Device playback dock"></a><br>
+      <sub><strong>Desktop split reader</strong> — Sample sound-waves article with highlighted text, synced chart stage, and Gemini / Device playback dock</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="240">
+      <a href="docs/screens/reader-mobile.webp"><img src="docs/screens/reader-mobile.webp" width="195" alt="Folio Voice mobile split reader displaying the synchronized amplitude and frequency chart above the highlighted paragraph and playback bar"></a><br>
+      <sub><strong>Mobile reader</strong> — Synced figure stage above highlighted text and playback controls</sub>
+    </td>
+    <td align="center" valign="top" width="240">
+      <a href="docs/screens/folioapp.webp"><img src="docs/screens/folioapp.webp" width="220" alt="Folio Voice mobile landing screen in light theme showing private preview sign-in and editorial mountain artwork"></a><br>
+      <sub><strong>Mobile home (light)</strong> — Warm paper theme and invite-only preview sign-in</sub>
+    </td>
+    <td align="center" valign="top" width="240">
+      <a href="docs/screens/folio-dark.webp"><img src="docs/screens/folio-dark.webp" width="220" alt="Folio Voice mobile landing screen in warm charcoal dark theme"></a><br>
+      <sub><strong>Mobile home (dark)</strong> — Warm charcoal dark theme</sub>
+    </td>
+  </tr>
+</table>
 
-<p align="center">
-  <a href="docs/screens/reader-desktop.webp"><img src="docs/screens/reader-desktop.webp" width="92%" alt="Split reader with synchronized chart"></a>
-  <a href="docs/screens/reader-mobile.webp"><img src="docs/screens/reader-mobile.webp" width="30%" alt="Mobile reader"></a>
-  <a href="docs/screens/folioapp.webp"><img src="docs/screens/folioapp.webp" width="30%" alt="Light theme"></a>
-  <a href="docs/screens/folio-dark.webp"><img src="docs/screens/folio-dark.webp" width="30%" alt="Dark theme"></a>
-</p>
-</details>
+[View Folio Voice in the portfolio ↗](https://rohit-singh-dev.vercel.app/#project/folio-voice)
 
 ## Reading and sharing
 
